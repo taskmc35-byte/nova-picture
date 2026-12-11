@@ -1,18 +1,48 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "regions": [
+    "fra1"
+  ],
   "outputDirectory": "public",
   "functions": {
-    "api/codice.py": { "maxDuration": 60, "includeFiles": "modelli/**" }
+    "api/codice.py": {
+      "maxDuration": 60,
+      "includeFiles": "modelli/**"
+    }
   },
   "rewrites": [
-    { "source": "/e/:slug", "destination": "/index.html" }
+    {
+      "source": "/e/:slug",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
-    { "source": "/(.*)", "headers": [
-      { "key": "Referrer-Policy", "value": "no-referrer" },
-      { "key": "X-Content-Type-Options", "value": "nosniff" },
-      { "key": "Permissions-Policy", "value": "camera=(self)" }
-    ]},
-    { "source": "/font/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]}
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self)"
+        }
+      ]
+    },
+    {
+      "source": "/font/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
   ]
 }

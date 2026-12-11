@@ -3,7 +3,7 @@ name: Installer
 on:
   push:
     branches: [main]
-    paths-ignore: ["LEGGIMI.txt"]
+    paths-ignore: ["LEGGIMI.txt", "invitati/**"]
   workflow_dispatch:
 
 permissions:

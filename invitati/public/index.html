@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05070F">
+<meta name="robots" content="noindex">
+<title>Le tue foto · Nova Picture</title>
+<link rel="preload" href="/font/sora.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Sora;src:url(/font/sora.woff2) format("woff2");font-weight:100 800;font-display:swap}
+@font-face{font-family:Inter;src:url(/font/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{
+  --bg:#05070F;--tx:#EEF2FF;--mu:#9AA6C4;--bl:#4D8DFF;--vi:#8B5CFF;--cy:#3BE7FF;--or:#FF8A3D;
+  --vetro:rgba(255,255,255,.055);--bordo:rgba(255,255,255,.10);--r:22px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:400 15px/1.5 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{min-height:100dvh;overflow-x:hidden}
+/* bagliori d'ambiente */
+.luci{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.luci i{position:absolute;border-radius:50%;filter:blur(70px);opacity:.55}
+.luci i:nth-child(1){width:70vw;height:70vw;max-width:520px;max-height:520px;right:-22vw;top:-18vw;background:radial-gradient(circle,#2B5BFF 0,#2B5BFF00 70%)}
+.luci i:nth-child(2){width:60vw;height:60vw;max-width:440px;max-height:440px;right:-20vw;bottom:-14vw;background:radial-gradient(circle,#FF7A2E 0,#FF7A2E00 70%);opacity:.32}
+.luci i:nth-child(3){width:50vw;height:50vw;left:-24vw;top:38vh;background:radial-gradient(circle,#6B3BFF 0,#6B3BFF00 70%);opacity:.28}
+main{position:relative;z-index:1;max-width:560px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom))}
+.testa{display:flex;align-items:center;gap:10px;color:var(--mu);font:600 12px/1 Sora,sans-serif;letter-spacing:.14em;text-transform:uppercase}
+.testa svg{width:22px;height:22px}
+h1{font:600 clamp(30px,8.6vw,40px)/1.08 Sora,sans-serif;letter-spacing:-.02em;margin:26px 0 6px}
+.sotto{color:var(--mu);margin:0 0 24px}
+.vetro{background:var(--vetro);border:1px solid var(--bordo);border-radius:var(--r);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.scheda{padding:22px}
+.scheda h2{font:600 19px/1.25 Sora,sans-serif;margin:0 0 8px}
+.scheda p{margin:0 0 14px;color:#C9D2EA}
+.piccolo{font-size:13px;color:var(--mu)}
+.consenso{display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:16px;background:rgba(5,7,15,.45);border:1px solid var(--bordo);margin:16px 0 18px;cursor:pointer}
+.consenso input{appearance:none;flex:none;width:22px;height:22px;border-radius:7px;border:1.5px solid #5E6B8C;margin:1px 0 0;display:grid;place-items:center;transition:.15s}
+.consenso input:checked{background:linear-gradient(135deg,var(--bl),var(--vi));border-color:transparent}
+.consenso input:checked::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.consenso span{font-size:13.5px;color:#C9D2EA}
+.btn{appearance:none;border:0;width:100%;display:flex;align-items:center;justify-content:center;gap:10px;height:54px;border-radius:16px;font:600 16px Sora,sans-serif;color:#fff;cursor:pointer;
+  background:linear-gradient(100deg,var(--bl),var(--vi));box-shadow:0 10px 30px -10px rgba(91,110,255,.8),inset 0 1px 0 rgba(255,255,255,.25);transition:transform .12s,opacity .2s}
+.btn:active{transform:scale(.985)}
+.btn[disabled]{opacity:.35;box-shadow:none}
+.btn svg{width:20px;height:20px}
+.btn.secondario{background:var(--vetro);border:1px solid var(--bordo);box-shadow:none;font-weight:500;color:var(--tx)}
+.link{display:block;margin:16px auto 0;background:none;border:0;color:var(--mu);font:500 14px Inter,sans-serif;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+/* ricerca */
+.attesa{display:grid;place-items:center;text-align:center;padding:40px 10px}
+.anello{position:relative;width:168px;height:168px;margin-bottom:22px}
+.anello img{position:absolute;inset:14px;width:140px;height:140px;border-radius:50%;object-fit:cover;filter:saturate(.85)}
+.anello svg{position:absolute;inset:0;animation:gira 1.4s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
+/* risultati */
+.schede{display:flex;gap:6px;padding:5px;margin:4px 0 16px}
+.schede button{flex:1;height:42px;border:0;border-radius:12px;background:none;color:var(--mu);font:600 14px Sora,sans-serif;cursor:pointer}
+.schede button.on{background:rgba(255,255,255,.09);color:var(--tx);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.schede b{font-weight:600;color:var(--cy);margin-left:4px}
+.griglia{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-radius:16px;overflow:hidden}
+.griglia button{all:unset;cursor:pointer;aspect-ratio:1;background:#0E1324;position:relative;overflow:hidden}
+.griglia img{width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s}
+.griglia img.ok{opacity:1}
+.vuoto{text-align:center;padding:36px 18px}
+.vuoto p{color:var(--mu);margin:6px 0 0}
+.azioni{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.azioni .btn{height:48px;font-size:14.5px}
+.avviso{margin:0 0 16px;padding:13px 15px;border-radius:14px;background:rgba(255,138,61,.12);border:1px solid rgba(255,138,61,.35);color:#FFD2B3;font-size:14px}
+/* visore */
+.visore{position:fixed;inset:0;z-index:10;background:rgba(3,4,9,.97);display:flex;flex-direction:column}
+.visore[hidden]{display:none}
+.vbarra{display:flex;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;color:var(--mu);font:500 14px Inter}
+.tondo{width:44px;height:44px;border-radius:50%;border:1px solid var(--bordo);background:var(--vetro);color:var(--tx);display:grid;place-items:center;cursor:pointer}
+.tondo svg{width:20px;height:20px}
+.vfoto{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;touch-action:pan-y;position:relative}
+.vfoto img{max-width:100%;max-height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.vfreccia{position:absolute;top:50%;transform:translateY(-50%)}
+.vfreccia.s{left:10px}.vfreccia.d{right:10px}
+.vpiede{padding:12px 18px calc(16px + env(safe-area-inset-bottom))}
+.nascosto{display:none!important}
+.errore{text-align:center;padding:60px 10px}
+.errore h1{font-size:28px}
+footer{margin-top:30px;text-align:center;color:#5E6B8C;font-size:12px}
+@media (prefers-reduced-motion:reduce){.anello svg{animation-duration:4s}}
+</style>
+</head>
+<body>
+<div class="luci"><i></i><i></i><i></i></div>
+<main id="app">
+  <div class="testa">
+    <svg viewBox="0 0 24 24" fill="none"><defs><linearGradient id="g" x1="0" y1="0" x2="24" y2="24"><stop stop-color="#4D8DFF"/><stop offset="1" stop-color="#8B5CFF"/></linearGradient></defs><rect x="2" y="5" width="20" height="15" rx="5" stroke="url(#g)" stroke-width="1.8"/><circle cx="12" cy="12.5" r="3.6" stroke="url(#g)" stroke-width="1.8"/><path d="M8 5l1.4-2h5.2L16 5" stroke="url(#g)" stroke-width="1.8" stroke-linejoin="round"/></svg>
+    <span id="marchio">Nova Picture</span>
+  </div>
+
+  <!-- caricamento -->
+  <section id="s-carica" class="attesa"><p class="piccolo">Un attimo…</p></section>
+
+  <!-- evento non trovato -->
+  <section id="s-errore" class="errore nascosto">
+    <h1>Album non disponibile</h1>
+    <p class="sotto" id="errore-testo">Il link potrebbe essere scaduto. Chiedi al fotografo un nuovo QR code.</p>
+  </section>
+
+  <!-- benvenuto -->
+  <section id="s-benvenuto" class="nascosto">
+    <h1 id="ev-nome"></h1>
+    <p class="sotto" id="ev-cliente"></p>
+    <div class="vetro scheda" id="box-selfie">
+      <h2>Trova le tue foto con un selfie</h2>
+      <p>Fatti un selfie: ti mostriamo solo le foto dell'evento in cui ci sei tu, pronte da scaricare.</p>
+      <label class="consenso">
+        <input type="checkbox" id="ok-consenso">
+        <span>Acconsento all'uso del mio selfie per riconoscere il mio volto nelle foto di questo evento. Il selfie viene analizzato e cancellato subito, non viene salvato. I codici dei volti delle foto vengono cancellati entro <b id="ev-giorni">30</b> giorni.</span>
+      </label>
+      <button class="btn" id="b-selfie" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="11" r="3"/><path d="M7.5 17c1-1.6 2.6-2.5 4.5-2.5s3.5.9 4.5 2.5"/></svg>
+        Scatta un selfie
+      </button>
+      <input type="file" id="file-selfie" accept="image/*" capture="user" hidden>
+    </div>
+    <button class="link" id="b-solo-tutti">Guarda solo le foto per tutti</button>
+  </section>
+
+  <!-- ricerca in corso -->
+  <section id="s-ricerca" class="attesa nascosto">
+    <div class="anello">
+      <img id="anteprima" alt="">
+      <svg viewBox="0 0 168 168"><defs><linearGradient id="ga" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#3BE7FF"/><stop offset=".5" stop-color="#4D8DFF"/><stop offset="1" stop-color="#8B5CFF" stop-opacity="0"/></linearGradient></defs><circle cx="84" cy="84" r="80" fill="none" stroke="url(#ga)" stroke-width="3" stroke-linecap="round" stroke-dasharray="380 600"/></svg>
+    </div>
+    <h2 style="font:600 20px Sora;margin:0 0 6px">Cerco le tue foto</h2>
+    <p class="piccolo" id="ricerca-stato">Analizzo il selfie…</p>
+  </section>
+
+  <!-- galleria -->
+  <section id="s-galleria" class="nascosto">
+    <h1 id="ga-titolo" style="font-size:28px;margin-top:22px"></h1>
+    <p class="sotto" id="ga-sotto"></p>
+    <div id="ga-avviso" class="avviso nascosto"></div>
+    <div class="schede vetro" id="ga-schede">
+      <button data-v="mie" class="on">Le tue foto<b id="n-mie">0</b></button>
+      <button data-v="tutti">Per tutti<b id="n-tutti">0</b></button>
+    </div>
+    <div class="griglia" id="griglia"></div>
+    <div class="vuoto vetro nascosto" id="vuoto">
+      <h2 style="font:600 18px Sora;margin:0" id="vuoto-titolo"></h2>
+      <p id="vuoto-testo"></p>
+    </div>
+    <div class="azioni" id="azioni">
+      <button class="btn secondario" id="b-rifai">Rifai il selfie</button>
+      <button class="btn" id="b-tutte">Scarica tutte</button>
+    </div>
+  </section>
+
+  <footer>Foto consegnate con Nova Picture</footer>
+</main>
+
+<!-- visore a tutto schermo -->
+<div class="visore" id="visore" hidden>
+  <div class="vbarra">
+    <button class="tondo" id="v-chiudi" aria-label="Chiudi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <span id="v-conta"></span>
+    <span style="width:44px"></span>
+  </div>
+  <div class="vfoto" id="v-area">
+    <img id="v-img" alt="">
+    <button class="tondo vfreccia s" id="v-prec" aria-label="Precedente"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="tondo vfreccia d" id="v-succ" aria-label="Successiva"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></button>
+  </div>
+  <div class="vpiede">
+    <button class="btn" id="v-scarica"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Salva la foto</span></button>
+  </div>
+</div>
+
+<script>
+const FUNZIONE = "https://wvlwwknvycvbsiynkshv.supabase.co/functions/v1/invitati";
+const CHIAVE = "sb_publishable_wYbovAuBpPHHkG-oGLfaEg_wPE1RHTE";
+const $ = (id) => document.getElementById(id);
+const slug = (location.pathname.match(/\/e\/([a-f0-9]{8,40})/) || [])[1];
+const stato = { evento: null, mie: [], tutti: [], vista: "mie", cercato: false, i: 0 };
+
+function mostra(id) {
+  for (const s of ["s-carica", "s-errore", "s-benvenuto", "s-ricerca", "s-galleria"]) $(s).classList.toggle("nascosto", s !== id);
+  scrollTo(0, 0);
+}
+async function chiama(corpo) {
+  const r = await fetch(FUNZIONE, { method: "POST", headers: { "Content-Type": "application/json", apikey: CHIAVE }, body: JSON.stringify({ slug, ...corpo }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.errore || "rete"), { codice: d.errore || "rete" });
+  return d;
+}
+
+async function avvia() {
+  if (!slug) return errore();
+  try { stato.evento = await chiama({ azione: "evento" }); } catch { return errore(); }
+  const e = stato.evento;
+  document.title = `${e.nome} · Le tue foto`;
+  stato.tutti = e.album.flatMap((a) => a.foto);
+  $("ev-nome").textContent = e.nome;
+  $("ev-cliente").textContent = e.cliente || "";
+  $("ev-giorni").textContent = e.giorni_volti;
+  if (!e.ricerca_volto) return galleria("tutti");
+  if (!stato.tutti.length) $("b-solo-tutti").classList.add("nascosto");
+  mostra("s-benvenuto");
+}
+function errore() { mostra("s-errore"); }
+
+$("ok-consenso").addEventListener("change", (ev) => {
+  $("b-selfie").disabled = !ev.target.checked;
+  if (ev.target.checked) fetch("/api/codice").catch(() => {}); // prepara il riconoscimento mentre l'invitato si mette in posa
+});
+$("b-selfie").addEventListener("click", () => $("file-selfie").click());
+$("b-solo-tutti").addEventListener("click", () => galleria("tutti"));
+$("b-rifai").addEventListener("click", () => {
+  if (stato.evento.ricerca_volto) { $("ok-consenso").checked = true; $("b-selfie").disabled = false; $("file-selfie").click(); }
+});
+
+// riduce il selfie nel telefono prima di inviarlo (più veloce, meno dati)
+async function riduci(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null);
+  let src = bmp;
+  if (!src) {
+    src = new Image(); src.src = URL.createObjectURL(file); await src.decode();
+  }
+  const w = src.width, h = src.height, s = Math.min(1, 1280 / Math.max(w, h));
+  const c = document.createElement("canvas"); c.width = Math.round(w * s); c.height = Math.round(h * s);
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+  return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.9));
+}
+
+const MESSAGGI = {
+  nessun_volto: "Non vedo un volto nel selfie. Riprova guardando la fotocamera, con il viso ben visibile.",
+  troppo_lontano: "Il viso è troppo piccolo: avvicina il telefono e riprova.",
+  poca_luce: "C'è poca luce sul viso: spostati verso una luce e riprova.",
+  mosso: "Il selfie è venuto mosso: tieni fermo il telefono e riprova.",
+  limite: "Hai fatto molte ricerche in poco tempo. Riprova tra un po'.",
+};
+
+$("file-selfie").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0]; ev.target.value = "";
+  if (!file) return;
+  $("anteprima").src = URL.createObjectURL(file);
+  $("ricerca-stato").textContent = "Analizzo il selfie…";
+  mostra("s-ricerca");
+  try {
+    const blob = await riduci(file);
+    const r = await fetch("/api/codice", { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob });
+    const d = await r.json().catch(() => ({}));
+    if (!d.codice) throw Object.assign(new Error(), { codice: d.errore || "server" });
+    $("ricerca-stato").textContent = "Cerco tra le foto dell'evento…";
+    const res = await chiama({ azione: "cerca", codice: d.codice });
+    stato.mie = res.foto; stato.cercato = true;
+    galleria(stato.mie.length || !stato.tutti.length ? "mie" : "tutti");
+  } catch (e) {
+    const msg = MESSAGGI[e.codice] || "Qualcosa non ha funzionato. Controlla la connessione e riprova.";
+    galleria(stato.cercato ? stato.vista : "tutti", msg);
+  } finally {
+    URL.revokeObjectURL($("anteprima").src);
+  }
+});
+
+function galleria(vista, avviso) {
+  const e = stato.evento;
+  $("ga-titolo").textContent = e.nome;
+  $("ga-sotto").textContent = stato.cercato
+    ? (stato.mie.length ? `Ti abbiamo trovato in ${stato.mie.length} ${stato.mie.length === 1 ? "foto" : "foto"}.` : "")
+    : (e.cliente || "");
+  $("ga-avviso").textContent = avviso || "";
+  $("ga-avviso").classList.toggle("nascosto", !avviso);
+  const conSelfie = e.ricerca_volto;
+  $("ga-schede").classList.toggle("nascosto", !conSelfie);
+  $("b-rifai").classList.toggle("nascosto", !conSelfie);
+  $("b-rifai").textContent = stato.cercato ? "Rifai il selfie" : "Fai il selfie";
+  $("n-mie").textContent = stato.cercato ? stato.mie.length : "–";
+  $("n-tutti").textContent = stato.tutti.length;
+  mostra("s-galleria");
+  vedi(vista);
+}
+
+function lista() { return stato.vista === "mie" ? stato.mie : stato.tutti; }
+
+function vedi(v) {
+  stato.vista = v;
+  document.querySelectorAll("#ga-schede button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  const L = lista(), g = $("griglia");
+  g.innerHTML = "";
+  L.forEach((f, i) => {
+    const b = document.createElement("button");
+    b.setAttribute("aria-label", `Foto ${i + 1}`);
+    const im = new Image(); im.loading = "lazy"; im.decoding = "async"; im.alt = "";
+    im.onload = () => im.classList.add("ok"); im.src = f.mini;
+    b.append(im); b.onclick = () => apri(i);
+    g.append(b);
+  });
+  const vuota = !L.length;
+  $("vuoto").classList.toggle("nascosto", !vuota);
+  $("b-tutte").classList.toggle("nascosto", vuota);
+  $("azioni").style.gridTemplateColumns = (vuota || $("b-rifai").classList.contains("nascosto")) ? "1fr" : "1fr 1fr";
+  if (vuota) {
+    if (v === "mie" && !stato.cercato) { $("vuoto-titolo").textContent = "Fai un selfie"; $("vuoto-testo").textContent = "Così ti mostriamo le foto in cui ci sei tu."; }
+    else if (v === "mie") { $("vuoto-titolo").textContent = "Nessuna foto trovata"; $("vuoto-testo").textContent = "Prova un selfie con più luce, guardando dritto la fotocamera. Le foto potrebbero anche essere ancora in caricamento."; }
+    else { $("vuoto-titolo").textContent = "Ancora niente qui"; $("vuoto-testo").textContent = "Le foto per tutti arriveranno a breve."; }
+  }
+}
+document.querySelectorAll("#ga-schede button").forEach((b) => b.addEventListener("click", () => vedi(b.dataset.v)));
+
+// visore
+function apri(i) { stato.i = i; $("visore").hidden = false; document.body.style.overflow = "hidden"; disegna(); }
+function chiudi() { $("visore").hidden = true; document.body.style.overflow = ""; }
+function disegna() {
+  const L = lista(), f = L[stato.i];
+  $("v-img").src = f.mini; const alta = new Image(); alta.onload = () => { if (L[stato.i] === f) $("v-img").src = f.foto; }; alta.src = f.foto;
+  $("v-conta").textContent = `${stato.i + 1} di ${L.length}`;
+  $("v-prec").classList.toggle("nascosto", stato.i === 0);
+  $("v-succ").classList.toggle("nascosto", stato.i === L.length - 1);
+}
+function passa(d) { const n = stato.i + d; if (n >= 0 && n < lista().length) { stato.i = n; disegna(); } }
+$("v-chiudi").onclick = chiudi; $("v-prec").onclick = () => passa(-1); $("v-succ").onclick = () => passa(1);
+addEventListener("keydown", (e) => { if ($("visore").hidden) return; if (e.key === "Escape") chiudi(); if (e.key === "ArrowLeft") passa(-1); if (e.key === "ArrowRight") passa(1); });
+let x0 = null;
+$("v-area").addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+$("v-area").addEventListener("touchend", (e) => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50) passa(dx < 0 ? 1 : -1); x0 = null; });
+
+function nomeFile(i) {
+  const base = (stato.evento.nome || "foto").normalize("NFD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-");
+  return `${base}-${String(i + 1).padStart(3, "0")}.jpg`;
+}
+async function scaricaFile(L, indici) {
+  const file = [];
+  for (const i of indici) {
+    const b = await (await fetch(L[i].foto)).blob();
+    file.push(new File([b], nomeFile(i), { type: "image/jpeg" }));
+  }
+  // sul telefono il foglio di condivisione permette "Salva immagine" direttamente nel rullino
+  if (navigator.canShare && navigator.canShare({ files: file })) {
+    try { await navigator.share({ files: file }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  for (const f of file) {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+async function conAttesa(btn, testo, fn) {
+  const t = btn.innerHTML; btn.disabled = true; btn.querySelector("span") ? (btn.querySelector("span").textContent = testo) : (btn.textContent = testo);
+  try { await fn(); } catch { alert("Download non riuscito. Riprova."); } finally { btn.innerHTML = t; btn.disabled = false; }
+}
+$("v-scarica").onclick = () => conAttesa($("v-scarica"), "Preparo…", () => scaricaFile(lista(), [stato.i]));
+$("b-tutte").onclick = () => {
+  const L = lista();
+  conAttesa($("b-tutte"), `Preparo ${L.length} foto…`, () => scaricaFile(L, L.map((_, i) => i)));
+};
+
+avvia();
+</script>
+</body>
+</html>

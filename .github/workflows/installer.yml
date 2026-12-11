@@ -36,11 +36,13 @@ jobs:
       - name: Costruisci l'app
         run: pyinstaller --noconfirm nova_picture.spec
       - name: Prova di avvio (moduli e finestra vera)
+        timeout-minutes: 3
         run: |
           set -o pipefail
           ./dist/"Nova Picture.app"/Contents/MacOS/"Nova Picture" --prova --finestra 2>&1 | tee avvio.txt
           grep -q "finestra ok" avvio.txt
       - name: Prova di avvio come un utente (doppio clic)
+        timeout-minutes: 3
         run: |
           open -W -a "$PWD/dist/Nova Picture.app" --args --finestra &
           sleep 25

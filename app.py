@@ -946,7 +946,7 @@ def _registro_errori():
             f.write(f"\n--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ---\n{testo}")
         sys.stderr.write(testo)
         try:
-            if QApplication.instance():
+            if QApplication.instance() and "--finestra" not in sys.argv:
                 QMessageBox.critical(None, "Nova Picture", f"Si è verificato un errore.\n\nDettagli salvati in:\n{file}\n\n{valore}")
         except Exception:
             pass
@@ -961,6 +961,9 @@ def main():
         if "--finestra" not in sys.argv:
             return
     log = _registro_errori()
+    if "--finestra" in sys.argv:       # nella prova automatica, se qualcosa si blocca stampa dove
+        import faulthandler
+        faulthandler.dump_traceback_later(20, exit=True)
     try:
         _avvia()
     except SystemExit:

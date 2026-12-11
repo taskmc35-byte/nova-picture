@@ -4,7 +4,7 @@ from supabase import create_client
 
 SUPABASE_URL = "https://wvlwwknvycvbsiynkshv.supabase.co"
 SUPABASE_KEY = "sb_publishable_wYbovAuBpPHHkG-oGLfaEg_wPE1RHTE"   # chiave pubblica: i permessi li decide il database
-URL_INVITATI = "https://nova-picture.vercel.app/e/"              # pagina invitati (da pubblicare)
+URL_INVITATI = "https://nova-picture.vercel.app/e/"              # pagina invitati
 BUCKET = "foto"
 
 
@@ -81,6 +81,3 @@ class Cloud:
         return {x.get("path"): x.get("signedURL") or x.get("signedUrl") for x in r}
 
     # ---------- prova ricerca (come la farà la pagina invitati) ----------
-    def cerca_volto(self, slug, codice, soglia=0.40):
-        vec = "[" + ",".join(f"{x:.6f}" for x in codice) + "]"
-        return self.sb.rpc("cerca_volto", {"p_slug": slug, "p_codice": vec, "p_soglia": soglia}).execute().data

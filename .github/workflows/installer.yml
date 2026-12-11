@@ -9,13 +9,17 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: installer
+  cancel-in-progress: true
+
 jobs:
   mac:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-15
             nome: Mac-AppleSilicon
           - runner: macos-15-intel
             nome: Mac-Intel
@@ -42,16 +46,6 @@ jobs:
         with:
           name: ${{ matrix.nome }}
           path: "*.dmg"
-      - name: Leggi versione
-        id: ver
-        run: echo "v=$(cat VERSIONE | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
-      - name: Pubblica nella release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.ver.outputs.v }}
-          name: Nova Picture ${{ steps.ver.outputs.v }}
-          target_commitish: ${{ github.sha }}
-          files: "*.dmg"
 
   windows:
     runs-on: windows-latest
@@ -77,14 +71,23 @@ jobs:
         with:
           name: Windows
           path: output/*.exe
+
+  pubblica:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: pacchetti
+          merge-multiple: true
       - name: Leggi versione
         id: ver
-        shell: pwsh
-        run: echo "v=$((Get-Content VERSIONE -Raw).Trim())" >> $env:GITHUB_OUTPUT
+        run: echo "v=$(cat VERSIONE | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
       - name: Pubblica nella release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}
           name: Nova Picture ${{ steps.ver.outputs.v }}
-          target_commitish: ${{ github.sha }}
-          files: output/*.exe
+          overwrite_files: true
+          files: pacchetti/*

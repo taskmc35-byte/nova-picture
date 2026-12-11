@@ -35,8 +35,17 @@ jobs:
           pip install -r requirements.txt pyinstaller==6.11.1
       - name: Costruisci l'app
         run: pyinstaller --noconfirm nova_picture.spec
-      - name: Prova di avvio (importa i moduli)
-        run: ./dist/"Nova Picture.app"/Contents/MacOS/"Nova Picture" --prova || true
+      - name: Prova di avvio (moduli e finestra vera)
+        run: |
+          set -o pipefail
+          ./dist/"Nova Picture.app"/Contents/MacOS/"Nova Picture" --prova --finestra 2>&1 | tee avvio.txt
+          grep -q "finestra ok" avvio.txt
+      - name: Prova di avvio come un utente (doppio clic)
+        run: |
+          open -W -a "$PWD/dist/Nova Picture.app" --args --finestra &
+          sleep 25
+          if [ -f ~/Library/Logs/"Nova Picture"/errori.log ]; then cat ~/Library/Logs/"Nova Picture"/errori.log; exit 1; fi
+          ls ~/Library/Logs/DiagnosticReports/ | grep -i nova && exit 1 || true
       - name: Crea il .dmg
         run: |
           VERSIONE="$(cat VERSIONE | tr -d '[:space:]')"

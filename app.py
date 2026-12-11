@@ -927,11 +927,50 @@ class Finestra(QMainWindow):
         self.pile.setCurrentWidget(self.accesso)
 
 
+def _registro_errori():
+    """Ogni errore finisce in un file leggibile e, se possibile, in un avviso a schermo:
+    un programma a finestre non ha console, senza questo si chiuderebbe in silenzio."""
+    import traceback, datetime
+    if sys.platform == "darwin":
+        cartella = Path.home() / "Library" / "Logs" / "Nova Picture"
+    elif sys.platform == "win32":
+        cartella = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Nova Picture"
+    else:
+        cartella = Path.home() / ".novapicture"
+    cartella.mkdir(parents=True, exist_ok=True)
+    file = cartella / "errori.log"
+
+    def scrivi(tipo, valore, tb):
+        testo = "".join(traceback.format_exception(tipo, valore, tb))
+        with open(file, "a", encoding="utf-8") as f:
+            f.write(f"\n--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} ---\n{testo}")
+        sys.stderr.write(testo)
+        try:
+            if QApplication.instance():
+                QMessageBox.critical(None, "Nova Picture", f"Si è verificato un errore.\n\nDettagli salvati in:\n{file}\n\n{valore}")
+        except Exception:
+            pass
+    sys.excepthook = scrivi
+    return file
+
+
 def main():
     if "--prova" in sys.argv:          # usato dalla costruzione automatica: verifica che i moduli si carichino
         import motore, cloud, qrcode, rawpy, onnxruntime, mediapipe  # noqa: F401
         print("Nova Picture: moduli ok")
-        return
+        if "--finestra" not in sys.argv:
+            return
+    log = _registro_errori()
+    try:
+        _avvia()
+    except SystemExit:
+        raise
+    except BaseException:
+        sys.excepthook(*sys.exc_info())
+        raise
+
+
+def _avvia():
     app = QApplication(sys.argv)
     app.setApplicationName("Nova Picture")
     for f in (BASE / "font").glob("*.ttf"):
@@ -941,6 +980,11 @@ def main():
     app.setWindowIcon(icona("logo", lato=64))
     w = Finestra()
     w.show()
+    if "--finestra" in sys.argv:       # prova automatica: apre la finestra vera e la richiude dopo 3 secondi
+        def fine():
+            print("Nova Picture: finestra ok")
+            app.quit()
+        QTimer.singleShot(3000, fine)
     sys.exit(app.exec())
 
 

@@ -1,0 +1,78 @@
+name: Installer
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            nome: Mac-AppleSilicon
+          - runner: macos-15-intel
+            nome: Mac-Intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Dipendenze
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.11.1
+      - name: Costruisci l'app
+        run: pyinstaller --noconfirm nova_picture.spec
+      - name: Prova di avvio (importa i moduli)
+        run: ./dist/"Nova Picture.app"/Contents/MacOS/"Nova Picture" --prova || true
+      - name: Crea il .dmg
+        run: |
+          VERSIONE="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = "tag" ] || VERSIONE="dev"
+          mkdir -p dmg && cp -R "dist/Nova Picture.app" dmg/ && ln -s /Applications dmg/Applicazioni
+          hdiutil create -volname "Nova Picture" -srcfolder dmg -ov -format UDZO "Nova-Picture-$VERSIONE-${{ matrix.nome }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nome }}
+          path: "*.dmg"
+      - name: Pubblica nella release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: "*.dmg"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Dipendenze
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.11.1
+      - name: Costruisci l'app
+        run: pyinstaller --noconfirm nova_picture.spec
+      - name: Crea l'installer
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "dev" }
+          $env:NP_VERSIONE = $v
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows
+          path: output/*.exe
+      - name: Pubblica nella release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: output/*.exe

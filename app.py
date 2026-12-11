@@ -1,0 +1,948 @@
+"""Nova Picture — programma desktop per il fotografo (Windows e Mac).
+
+Avvio:  python app.py
+"""
+import os
+import sys
+import webbrowser
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QRectF, QPointF, QByteArray, QTimer
+from PySide6.QtGui import (QPainter, QColor, QRadialGradient, QConicalGradient, QPen, QPixmap, QIcon, QFont,
+                           QFontDatabase, QPainterPath, QImage, QBrush, QAction)
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QFrame, QLabel, QPushButton, QLineEdit, QVBoxLayout,
+                               QHBoxLayout, QGridLayout, QStackedWidget, QListWidget, QListWidgetItem, QListView,
+                               QFileDialog, QMessageBox, QAbstractButton, QSizePolicy, QButtonGroup, QComboBox,
+                               QDialog, QProgressBar, QScrollArea, QMenu, QGraphicsDropShadowEffect)
+
+BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+from motore import cartella_dati
+CACHE = Path(cartella_dati()) / "cache"
+
+# ---------------- identità visiva (direzione E · Vetro notturno) ----------------
+BG, TX, MU = "#05070F", "#EEF2FF", "#9AA6C4"
+BL, VI, CY, OR = "#4D8DFF", "#8B5CFF", "#3BE7FF", "#FF8A3D"
+
+QSS = f"""
+* {{ font-family: 'Inter'; color: {TX}; }}
+QWidget#radice {{ background: transparent; }}
+QFrame#card {{ background: rgba(22,30,56,150); border: 1px solid rgba(130,160,255,45); border-radius: 20px; }}
+QLabel#titolo {{ font-family: 'Sora'; font-size: 30px; font-weight: 600; }}
+QLabel#h2 {{ font-family: 'Sora'; font-size: 16px; font-weight: 600; }}
+QLabel#muto {{ color: {MU}; font-size: 13px; }}
+QLabel#numero {{ font-family: 'Sora'; font-size: 20px; font-weight: 600; }}
+QPushButton {{ border-radius: 22px; padding: 0 20px; min-height: 44px; font-size: 14px; font-weight: 500; }}
+QPushButton#primario {{ color: white; font-weight: 600; border: 0;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {BL}, stop:1 {VI}); }}
+QPushButton#primario:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6A9FFF, stop:1 #9D74FF); }}
+QPushButton#primario:disabled {{ background: rgba(130,160,255,40); color: {MU}; }}
+QPushButton#secondario {{ background: rgba(255,255,255,10); border: 1px solid rgba(130,160,255,60); }}
+QPushButton#secondario:hover {{ background: rgba(77,141,255,40); }}
+QPushButton#tab {{ min-height: 32px; border-radius: 16px; padding: 0 14px; font-size: 13px; color: {MU}; background: transparent; border: 1px solid transparent; }}
+QPushButton#tab:checked {{ color: #CFE0FF; background: rgba(77,141,255,46); border: 1px solid rgba(77,141,255,140); }}
+QPushButton#rail {{ min-height: 48px; min-width: 48px; max-width: 48px; border-radius: 14px; padding: 0; background: transparent; border: 1px solid transparent; }}
+QPushButton#rail:checked {{ background: rgba(77,141,255,40); border: 1px solid rgba(77,141,255,115); }}
+QPushButton#rail:hover {{ background: rgba(255,255,255,12); }}
+QLineEdit, QComboBox {{ background: rgba(255,255,255,10); border: 1px solid rgba(130,160,255,60); border-radius: 12px;
+    padding: 0 14px; min-height: 44px; font-size: 14px; selection-background-color: {BL}; }}
+QLineEdit:focus {{ border: 1px solid {BL}; }}
+QComboBox QAbstractItemView {{ background: #0E1430; border: 1px solid rgba(130,160,255,60); selection-background-color: rgba(77,141,255,80); }}
+QListWidget {{ background: transparent; border: 0; outline: 0; }}
+QListWidget::item {{ border-radius: 14px; }}
+QListWidget::item:selected {{ background: rgba(77,141,255,40); }}
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 4px; }}
+QScrollBar::handle:vertical {{ background: rgba(130,160,255,70); border-radius: 4px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QMenu {{ background: #0E1430; border: 1px solid rgba(130,160,255,60); border-radius: 10px; padding: 6px; }}
+QMenu::item {{ padding: 8px 16px; border-radius: 6px; }}
+QMenu::item:selected {{ background: rgba(77,141,255,60); }}
+QToolTip {{ background: #0E1430; color: {TX}; border: 1px solid rgba(130,160,255,60); }}
+QDialog {{ background: #0A0F22; }}
+"""
+
+ICONE = {
+    "eventi": '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>',
+    "foto": '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+    "esci": '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/>',
+    "carica": '<path d="M12 16V4m0 0-5 5m5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+    "occhio": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+    "piu": '<path d="M12 5v14M5 12h14"/>',
+    "stampa": '<path d="M12 4v12m0 0 5-5m-5 5-5-5M4 20h16"/>',
+    "logo": None,
+}
+
+
+def icona(nome, colore=MU, lato=22):
+    if nome == "logo":
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect x="2" y="6" width="24" height="18" rx="5" fill="none" stroke="#7FB0FF" stroke-width="2"/><circle cx="14" cy="15" r="4.5" fill="#7FB0FF"/><rect x="9" y="3" width="10" height="4" rx="1.5" fill="#7FB0FF"/></svg>'
+    else:
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{colore}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{ICONE[nome]}</svg>'
+    r = QSvgRenderer(QByteArray(svg.encode()))
+    pm = QPixmap(lato * 2, lato * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    r.render(p)
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
+
+
+def alone(widget, colore=BL, raggio=28, alfa=140):
+    e = QGraphicsDropShadowEffect(widget)
+    c = QColor(colore)
+    c.setAlpha(alfa)
+    e.setColor(c)
+    e.setBlurRadius(raggio)
+    e.setOffset(0, 0)
+    widget.setGraphicsEffect(e)
+
+
+# ---------------- componenti grafici ----------------
+class Sfondo(QWidget):
+    """Fondo blu notte con luci ambientali (blu in alto a destra, arancio in basso, viola a sinistra)."""
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor(BG))
+        w, h = self.width(), self.height()
+        for cx, cy, r, col, a in [(w - 40, -80, 700, "#3D6EFF", 150), (w - 20, h + 60, 720, "#FF7A30", 130), (w * 0.3, h + 160, 600, "#8B5CFF", 80)]:
+            g = QRadialGradient(QPointF(cx, cy), r)
+            c = QColor(col)
+            c.setAlpha(a)
+            g.setColorAt(0, c)
+            c.setAlpha(0)
+            g.setColorAt(1, c)
+            p.fillRect(self.rect(), QBrush(g))
+
+
+def card():
+    f = QFrame()
+    f.setObjectName("card")
+    return f
+
+
+def etichetta(testo, nome=None, wrap=False):
+    l = QLabel(testo)
+    if nome:
+        l.setObjectName(nome)
+    l.setWordWrap(wrap)
+    return l
+
+
+class Anello(QWidget):
+    def __init__(self, lato=132):
+        super().__init__()
+        self.setFixedSize(lato, lato)
+        self.valore, self.testo, self.sotto = 0.0, "0%", ""
+
+    def imposta(self, valore, testo, sotto):
+        self.valore, self.testo, self.sotto = max(0.0, min(1.0, valore)), testo, sotto
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(9, 9, self.width() - 18, self.height() - 18)
+        p.setPen(QPen(QColor(130, 160, 255, 40), 9))
+        p.drawEllipse(r)
+        if self.valore > 0:
+            g = QConicalGradient(r.center(), 90)
+            g.setColorAt(0, QColor(BL)); g.setColorAt(0.45, QColor(VI)); g.setColorAt(0.9, QColor(CY)); g.setColorAt(1, QColor(BL))
+            glow = QPen(QColor(77, 141, 255, 60), 16, Qt.SolidLine, Qt.RoundCap)
+            p.setPen(glow)
+            p.drawArc(r, 90 * 16, int(-self.valore * 360 * 16))
+            p.setPen(QPen(QBrush(g), 9, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(r, 90 * 16, int(-self.valore * 360 * 16))
+        p.setPen(QColor(TX))
+        f = QFont("Sora", 22, QFont.DemiBold)
+        p.setFont(f)
+        p.drawText(QRectF(0, self.height() / 2 - 26, self.width(), 34), Qt.AlignCenter, self.testo)
+        p.setPen(QColor(MU))
+        p.setFont(QFont("Inter", 10))
+        p.drawText(QRectF(0, self.height() / 2 + 8, self.width(), 20), Qt.AlignCenter, self.sotto)
+
+
+class Interruttore(QAbstractButton):
+    def __init__(self, acceso=True):
+        super().__init__()
+        self.setCheckable(True)
+        self.setChecked(acceso)
+        self.setFixedSize(44, 26)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(1, 1, 42, 24)
+        if self.isChecked():
+            from PySide6.QtGui import QLinearGradient
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            g.setColorAt(0, QColor(BL)); g.setColorAt(1, QColor(VI))
+            p.setBrush(g)
+        else:
+            p.setBrush(QColor(130, 160, 255, 50))
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(r, 12, 12)
+        p.setBrush(QColor("#FFFFFF"))
+        x = 21 if self.isChecked() else 4
+        p.drawEllipse(QRectF(x, 4, 18, 18))
+
+
+class Barra(QWidget):
+    def __init__(self, nome):
+        super().__init__()
+        self.nome, self.frazione, self.valore = nome, 0.0, ""
+        self.setFixedHeight(22)
+
+    def imposta(self, frazione, valore):
+        self.frazione, self.valore = max(0.0, min(1.0, frazione)), valore
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setFont(QFont("Inter", 10))
+        p.setPen(QColor(TX))
+        p.drawText(QRectF(0, 0, 120, 22), Qt.AlignVCenter | Qt.AlignLeft, self.nome)
+        p.setPen(QColor(MU))
+        p.drawText(QRectF(self.width() - 76, 0, 76, 22), Qt.AlignVCenter | Qt.AlignRight, self.valore)
+        r = QRectF(124, 9, max(10, self.width() - 212), 5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(130, 160, 255, 36))
+        p.drawRoundedRect(r, 2.5, 2.5)
+        if self.frazione > 0:
+            from PySide6.QtGui import QLinearGradient
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            g.setColorAt(0, QColor(BL)); g.setColorAt(1, QColor(CY))
+            p.setBrush(g)
+            p.drawRoundedRect(QRectF(r.x(), r.y(), r.width() * self.frazione, 5), 2.5, 2.5)
+
+
+def qr_pixmap(testo, lato=132):
+    import qrcode
+    q = qrcode.QRCode(border=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    q.add_data(testo)
+    q.make(fit=True)
+    m = q.get_matrix()
+    n = len(m)
+    pm = QPixmap(lato * 2, lato * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor("#FFFFFF")); p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(0, 0, lato * 2, lato * 2), 24, 24)
+    c = (lato * 2 - 16) / n
+    p.setBrush(QColor("#0A0F1E"))
+    for y, riga in enumerate(m):
+        for x, v in enumerate(riga):
+            if v:
+                p.drawRect(QRectF(8 + x * c, 8 + y * c, c + 0.5, c + 0.5))
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return pm
+
+
+ETICHETTE = {"volti": ("volti", "rgba(77,141,255,90)", "#BFD4FF", "#4D8DFF"),
+             "per_tutti": ("Per tutti", "rgba(255,255,255,50)", "#FFFFFF", "#FFFFFF"),
+             "da_controllare": ("Da controllare", "rgba(255,138,61,70)", "#FFC49E", "#FF8A3D")}
+
+
+def miniatura(img_bytes_o_path, stato, n_volti, lato=(196, 131)):
+    """Miniatura arrotondata con il badge di stato disegnato sopra."""
+    im = QImage()
+    if isinstance(img_bytes_o_path, (bytes, bytearray)):
+        im.loadFromData(img_bytes_o_path)
+    elif img_bytes_o_path and os.path.exists(img_bytes_o_path):
+        im.load(str(img_bytes_o_path))
+    W, H = lato
+    pm = QPixmap(W * 2, H * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, W * 2, H * 2), 26, 26)
+    p.setClipPath(path)
+    p.fillRect(QRectF(0, 0, W * 2, H * 2), QColor("#1B2540"))
+    if not im.isNull():
+        s = im.scaled(W * 2, H * 2, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        p.drawImage(QPointF((W * 2 - s.width()) / 2, (H * 2 - s.height()) / 2), s)
+    p.setClipping(False)
+    testo, sfondo, colore, bordo = ETICHETTE.get(stato, ETICHETTE["volti"])
+    if stato == "volti":
+        testo = f"{n_volti} volt{'o' if n_volti == 1 else 'i'}" if n_volti else "volti"
+    f = QFont("Inter", 19, QFont.DemiBold)
+    p.setFont(f)
+    tw = p.fontMetrics().horizontalAdvance(testo) + 28
+    r = QRectF(W * 2 - tw - 14, 14, tw, 40)
+    bg = QColor(sfondo) if not sfondo.startswith("rgba") else QColor(*[int(x) for x in sfondo[5:-1].split(",")])
+    p.setBrush(QColor(8, 12, 26, 170)); p.setPen(Qt.NoPen)
+    p.drawRoundedRect(r, 20, 20)
+    p.setBrush(bg); p.setPen(QPen(QColor(bordo), 2))
+    p.drawRoundedRect(r, 20, 20)
+    p.setPen(QColor(colore))
+    p.drawText(r, Qt.AlignCenter, testo)
+    p.end()
+    pm.setDevicePixelRatio(2)
+    return QIcon(pm)
+
+
+# ---------------- lavoro in sottofondo ----------------
+_MOTORE = None
+
+
+def motore():
+    global _MOTORE
+    if _MOTORE is None:
+        from motore import Motore
+        _MOTORE = Motore()
+    return _MOTORE
+
+
+class Importa(QThread):
+    avanzamento = Signal(int, int, str)
+    foto = Signal(dict)
+    errore = Signal(str)
+
+    def __init__(self, cloud, evento, files):
+        super().__init__()
+        self.cloud, self.evento, self.files, self.stop = cloud, evento, files, False
+
+    def run(self):
+        from motore import jpeg
+        try:
+            from motore import assicura_modelli
+            assicura_modelli(lambda fatto, tot: self.avanzamento.emit(0, 1, f"Scarico il modello di riconoscimento: {fatto * 100 // max(tot, 1)}% (solo la prima volta)"))
+            m = motore()
+        except Exception as e:
+            self.errore.emit(f"Il motore volti non si avvia: {e}")
+            return
+        alb = self.cloud.album_per_tutti(self.evento["id"])
+        cache = CACHE / self.evento["id"]
+        cache.mkdir(parents=True, exist_ok=True)
+        tot = len(self.files)
+        for i, f in enumerate(self.files):
+            if self.stop:
+                break
+            self.avanzamento.emit(i, tot, os.path.basename(f))
+            try:
+                img = m.leggi(f)
+                if img is None:
+                    raise ValueError("file non leggibile")
+                v = m.volti(img)
+                if v:
+                    stato = "volti"
+                elif m.persone_viste == 0 and m.quota_persona(img) < 0.03:
+                    stato = "per_tutti"        # nessuna persona: allestimento, dettagli, prodotti
+                else:
+                    stato = "da_controllare"   # persone senza volto utilizzabile: decide il fotografo
+                web, th = jpeg(img, 2048, 85), jpeg(img, 480, 80)
+                pid = self.cloud.carica_foto(self.evento["id"], web, th, img.shape[1], img.shape[0], v,
+                                             album_id=alb if stato == "per_tutti" else None, stato=stato)
+                (cache / f"{pid}.jpg").write_bytes(th)
+                self.foto.emit({"id": pid, "stato": stato, "n_volti": len(v), "mini": str(cache / f"{pid}.jpg")})
+            except Exception as e:
+                self.errore.emit(f"{os.path.basename(f)}: {e}")
+        self.avanzamento.emit(tot, tot, "")
+
+
+class ScaricaMiniature(QThread):
+    pronta = Signal(str, bytes)
+
+    def __init__(self, cloud, evento, foto):
+        super().__init__()
+        self.cloud, self.evento, self.foto = cloud, evento, foto
+
+    def run(self):
+        import httpx
+        cache = CACHE / self.evento["id"]
+        cache.mkdir(parents=True, exist_ok=True)
+        mancanti = [f for f in self.foto if not (cache / f"{f['id']}.jpg").exists()]
+        for i in range(0, len(mancanti), 100):
+            blocco = mancanti[i:i + 100]
+            try:
+                links = self.cloud.link_temporanei([f["thumb_path"] for f in blocco])
+            except Exception:
+                return
+            for f in blocco:
+                u = links.get(f["thumb_path"])
+                if not u:
+                    continue
+                if u.startswith("/"):
+                    u = self.cloud.sb.supabase_url.rstrip("/") + "/storage/v1" + u
+                try:
+                    data = httpx.get(u, timeout=30).content
+                    (cache / f"{f['id']}.jpg").write_bytes(data)
+                    self.pronta.emit(f["id"], data)
+                except Exception:
+                    pass
+
+
+# ---------------- schermate ----------------
+class Accesso(QWidget):
+    entrato = Signal()
+
+    def __init__(self, cloud):
+        super().__init__()
+        self.cloud = cloud
+        lay = QVBoxLayout(self)
+        lay.setAlignment(Qt.AlignCenter)
+        c = card()
+        c.setFixedWidth(420)
+        v = QVBoxLayout(c)
+        v.setContentsMargins(36, 36, 36, 36)
+        v.setSpacing(14)
+        logo = QLabel()
+        logo.setPixmap(icona("logo", lato=44).pixmap(44, 44))
+        v.addWidget(logo)
+        v.addWidget(etichetta("Nova Picture", "titolo"))
+        v.addWidget(etichetta("Accedi con l'account del fotografo.", "muto"))
+        self.email, self.pwd = QLineEdit(), QLineEdit()
+        self.email.setPlaceholderText("Email")
+        self.pwd.setPlaceholderText("Password")
+        self.pwd.setEchoMode(QLineEdit.Password)
+        self.pwd.returnPressed.connect(self.entra)
+        v.addWidget(self.email)
+        v.addWidget(self.pwd)
+        self.msg = etichetta("", "muto", wrap=True)
+        v.addWidget(self.msg)
+        b = QPushButton("Entra")
+        b.setObjectName("primario")
+        b.clicked.connect(self.entra)
+        alone(b)
+        v.addWidget(b)
+        r = QPushButton("Crea un account")
+        r.setObjectName("secondario")
+        r.clicked.connect(self.registra)
+        v.addWidget(r)
+        lay.addWidget(c)
+
+    def entra(self):
+        try:
+            self.cloud.accedi(self.email.text().strip(), self.pwd.text())
+            self.entrato.emit()
+        except Exception as e:
+            self.msg.setText(f"Accesso non riuscito: {e}")
+
+    def registra(self):
+        try:
+            self.cloud.registrati(self.email.text().strip(), self.pwd.text())
+            self.msg.setText("Account creato: conferma l'indirizzo dall'email che hai ricevuto, poi entra.")
+        except Exception as e:
+            self.msg.setText(f"Registrazione non riuscita: {e}")
+
+
+class NuovoEvento(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Nuovo evento")
+        self.setStyleSheet(QSS)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(28, 28, 28, 28)
+        v.setSpacing(12)
+        v.addWidget(etichetta("Nuovo evento", "h2"))
+        self.nome, self.cliente = QLineEdit(), QLineEdit()
+        self.nome.setPlaceholderText("Nome dell'evento")
+        self.cliente.setPlaceholderText("Cliente (facoltativo)")
+        v.addWidget(self.nome)
+        v.addWidget(self.cliente)
+        h = QHBoxLayout()
+        a = QPushButton("Annulla"); a.setObjectName("secondario"); a.clicked.connect(self.reject)
+        o = QPushButton("Crea evento"); o.setObjectName("primario"); o.clicked.connect(self.accept)
+        h.addWidget(a); h.addWidget(o)
+        v.addLayout(h)
+        self.resize(420, 260)
+
+
+class Eventi(QWidget):
+    apri = Signal(dict)
+
+    def __init__(self, cloud):
+        super().__init__()
+        self.cloud = cloud
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(20)
+        testa = card()
+        h = QHBoxLayout(testa)
+        h.setContentsMargins(28, 24, 28, 24)
+        col = QVBoxLayout()
+        col.addWidget(etichetta("I tuoi eventi", "titolo"))
+        col.addWidget(etichetta("Crea un evento, carica le foto: i volti si analizzano su questo computer.", "muto"))
+        h.addLayout(col)
+        h.addStretch()
+        b = QPushButton(" Nuovo evento")
+        b.setIcon(icona("piu", "#FFFFFF", 18))
+        b.setObjectName("primario")
+        b.clicked.connect(self.nuovo)
+        alone(b)
+        h.addWidget(b)
+        v.addWidget(testa)
+        self.lista = QListWidget()
+        self.lista.setViewMode(QListView.IconMode)
+        self.lista.setResizeMode(QListView.Adjust)
+        self.lista.setGridSize(QSize(300, 130))
+        self.lista.setSpacing(10)
+        self.lista.setMovement(QListView.Static)
+        self.lista.itemDoubleClicked.connect(lambda it: self.apri.emit(it.data(Qt.UserRole)))
+        self.lista.itemClicked.connect(lambda it: self.apri.emit(it.data(Qt.UserRole)))
+        contenitore = card()
+        cv = QVBoxLayout(contenitore)
+        cv.setContentsMargins(20, 20, 20, 20)
+        cv.addWidget(self.lista)
+        v.addWidget(contenitore, 1)
+
+    def aggiorna(self):
+        self.lista.clear()
+        try:
+            evs = self.cloud.eventi()
+        except Exception as e:
+            QMessageBox.warning(self, "Nova Picture", f"Impossibile leggere gli eventi: {e}")
+            return
+        for e in evs:
+            it = QListWidgetItem(self.icona_evento(e), "")
+            it.setData(Qt.UserRole, e)
+            it.setSizeHint(QSize(290, 120))
+            self.lista.addItem(it)
+        self.lista.setIconSize(QSize(280, 110))
+
+    @staticmethod
+    def icona_evento(e):
+        W, H = 280, 110
+        pm = QPixmap(W * 2, H * 2)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor(255, 255, 255, 10)); p.setPen(QPen(QColor(130, 160, 255, 60), 2))
+        p.drawRoundedRect(QRectF(1, 1, W * 2 - 2, H * 2 - 2), 28, 28)
+        p.setPen(QColor(TX)); p.setFont(QFont("Sora", 22, QFont.DemiBold))
+        p.drawText(QRectF(28, 26, W * 2 - 56, 60), Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(e["name"], Qt.ElideRight, W * 2 - 56))
+        p.setPen(QColor(MU)); p.setFont(QFont("Inter", 17))
+        sotto = (e.get("client_name") or "Senza cliente") + " · " + e["created_at"][:10]
+        p.drawText(QRectF(28, 96, W * 2 - 56, 40), Qt.AlignLeft | Qt.AlignVCenter, sotto)
+        p.setPen(QColor("#8FB6FF")); p.setFont(QFont("Inter", 16, QFont.DemiBold))
+        p.drawText(QRectF(28, 150, W * 2 - 56, 40), Qt.AlignLeft | Qt.AlignVCenter, "Apri l'evento →")
+        p.end()
+        pm.setDevicePixelRatio(2)
+        return QIcon(pm)
+
+    def nuovo(self):
+        d = NuovoEvento(self)
+        if d.exec() and d.nome.text().strip():
+            try:
+                ev = self.cloud.crea_evento(d.nome.text().strip(), d.cliente.text().strip())
+                self.aggiorna()
+                self.apri.emit(ev)
+            except Exception as e:
+                QMessageBox.warning(self, "Nova Picture", f"Evento non creato: {e}")
+
+
+class Evento(QWidget):
+    def __init__(self, cloud):
+        super().__init__()
+        self.cloud, self.evento, self.lavoro, self.scarica = cloud, None, None, None
+        self.items = {}
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(20)
+
+        # --- colonna centrale ---
+        centro = QVBoxLayout()
+        centro.setSpacing(20)
+        self.testa = card()
+        th = QHBoxLayout(self.testa)
+        th.setContentsMargins(28, 22, 28, 22)
+        info = QVBoxLayout()
+        info.setSpacing(4)
+        self.sotto = etichetta("", "muto")
+        self.titolo = etichetta("", "titolo")
+        info.addWidget(self.sotto)
+        info.addWidget(self.titolo)
+        numeri = QHBoxLayout()
+        numeri.setSpacing(22)
+        self.n = {}
+        for k, t in [("foto", "foto"), ("con_volti", "con volti"), ("per_tutti", "per tutti"), ("da_controllare", "da controllare")]:
+            box = QHBoxLayout()
+            box.setSpacing(6)
+            self.n[k] = etichetta("0", "numero")
+            box.addWidget(self.n[k])
+            box.addWidget(etichetta(t, "muto"))
+            numeri.addLayout(box)
+        numeri.addStretch()
+        info.addSpacing(6)
+        info.addLayout(numeri)
+        th.addLayout(info, 1)
+        bott = QHBoxLayout()
+        bott.setAlignment(Qt.AlignTop)
+        self.b_vista = QPushButton(" Vista invitato")
+        self.b_vista.setIcon(icona("occhio", TX, 18))
+        self.b_vista.setObjectName("secondario")
+        self.b_vista.clicked.connect(self.vista_invitato)
+        self.b_carica = QPushButton(" Carica foto")
+        self.b_carica.setIcon(icona("carica", "#FFFFFF", 18))
+        self.b_carica.setObjectName("primario")
+        self.b_carica.clicked.connect(self.carica)
+        alone(self.b_carica)
+        bott.addWidget(self.b_vista)
+        bott.addWidget(self.b_carica)
+        th.addLayout(bott)
+        centro.addWidget(self.testa)
+
+        galleria = card()
+        gv = QVBoxLayout(galleria)
+        gv.setContentsMargins(22, 18, 22, 18)
+        gv.setSpacing(14)
+        riga = QHBoxLayout()
+        riga.addWidget(etichetta("Foto dell'evento", "h2"))
+        riga.addStretch()
+        self.tabs = QButtonGroup(self)
+        self.tabs.setExclusive(True)
+        self.tab_btn = {}
+        for k, t in [("tutte", "Tutte"), ("volti", "Con volti"), ("per_tutti", "Per tutti"), ("da_controllare", "Da controllare")]:
+            b = QPushButton(t)
+            b.setObjectName("tab")
+            b.setCheckable(True)
+            b.clicked.connect(self.filtra)
+            self.tabs.addButton(b)
+            self.tab_btn[k] = b
+            riga.addWidget(b)
+        self.tab_btn["tutte"].setChecked(True)
+        gv.addLayout(riga)
+        self.griglia = QListWidget()
+        self.griglia.setViewMode(QListView.IconMode)
+        self.griglia.setResizeMode(QListView.Adjust)
+        self.griglia.setIconSize(QSize(196, 131))
+        self.griglia.setGridSize(QSize(206, 142))
+        self.griglia.setMovement(QListView.Static)
+        self.griglia.setUniformItemSizes(True)
+        self.griglia.setSelectionMode(QListWidget.ExtendedSelection)
+        self.griglia.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.griglia.customContextMenuRequested.connect(self.menu_foto)
+        gv.addWidget(self.griglia, 1)
+        self.vuoto = etichetta("Nessuna foto ancora. Premi «Carica foto» e scegli la cartella dell'evento (RAW o JPG).", "muto", wrap=True)
+        gv.addWidget(self.vuoto)
+        centro.addWidget(galleria, 1)
+        root.addLayout(centro, 1)
+
+        # --- colonna destra ---
+        destra = QVBoxLayout()
+        destra.setSpacing(20)
+        a = card()
+        ah = QHBoxLayout(a)
+        ah.setContentsMargins(22, 20, 22, 20)
+        ah.setSpacing(18)
+        self.anello = Anello()
+        ah.addWidget(self.anello)
+        av = QVBoxLayout()
+        av.addWidget(etichetta("Analisi volti", "h2"))
+        self.stato_analisi = etichetta("Fatta su questo computer: i volti non vengono inviati a nessuno.", "muto", wrap=True)
+        av.addWidget(self.stato_analisi)
+        ah.addLayout(av, 1)
+        destra.addWidget(a)
+
+        q = card()
+        qv = QVBoxLayout(q)
+        qv.setContentsMargins(22, 20, 22, 20)
+        qv.addWidget(etichetta("QR per gli invitati", "h2"))
+        qh = QHBoxLayout()
+        qh.setSpacing(16)
+        self.qr = QLabel()
+        self.qr.setFixedSize(132, 132)
+        qh.addWidget(self.qr)
+        qc = QVBoxLayout()
+        qc.addWidget(etichetta("Un solo QR: selfie e album per tutti.", "muto", wrap=True))
+        self.b_qr = QPushButton(" Salva QR")
+        self.b_qr.setIcon(icona("stampa", TX, 16))
+        self.b_qr.setObjectName("secondario")
+        self.b_qr.clicked.connect(self.salva_qr)
+        qc.addWidget(self.b_qr)
+        qh.addLayout(qc, 1)
+        qv.addLayout(qh)
+        destra.addWidget(q)
+
+        pr = card()
+        pv = QVBoxLayout(pr)
+        pv.setContentsMargins(22, 16, 22, 16)
+        pv.setSpacing(10)
+        pv.addWidget(etichetta("Privacy", "h2"))
+        self.t_selfie = Interruttore(True)
+        self.t_selfie.toggled.connect(lambda on: self.salva_impostazione(face_search=on))
+        pv.addLayout(self.riga_opzione("Ricerca con selfie", "Ognuno vede solo le sue foto", self.t_selfie))
+        self.giorni = QComboBox()
+        for g in (7, 30, 60, 90):
+            self.giorni.addItem(f"{g} giorni", g)
+        self.giorni.currentIndexChanged.connect(lambda _: self.salva_impostazione(face_retention_days=self.giorni.currentData()))
+        pv.addLayout(self.riga_opzione("Cancella i volti dopo", "Le foto restano", self.giorni))
+        destra.addWidget(pr)
+
+        so = card()
+        sv = QVBoxLayout(so)
+        sv.setContentsMargins(22, 18, 22, 18)
+        sv.setSpacing(12)
+        sv.addWidget(etichetta("Caricamento", "h2"))
+        self.b_foto = Barra("Foto caricate")
+        self.b_corrente = etichetta("", "muto", wrap=True)
+        sv.addWidget(self.b_foto)
+        sv.addWidget(self.b_corrente)
+        sv.addStretch()
+        destra.addWidget(so, 1)
+        destra.setContentsMargins(0, 0, 0, 0)
+        dw = QWidget()
+        dw.setLayout(destra)
+        dw.setFixedWidth(372)
+        root.addWidget(dw)
+
+    @staticmethod
+    def riga_opzione(titolo, sotto, controllo):
+        h = QHBoxLayout()
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        col.addWidget(etichetta(titolo))
+        col.addWidget(etichetta(sotto, "muto"))
+        h.addLayout(col, 1)
+        h.addWidget(controllo)
+        return h
+
+    # --- dati ---
+    def apri(self, ev):
+        self.evento = ev
+        self.titolo.setText(ev["name"])
+        self.sotto.setText((ev.get("client_name") or "Senza cliente") + " · creato il " + ev["created_at"][:10])
+        self.qr.setPixmap(qr_pixmap(self.cloud.url_invitati(ev["slug"])))
+        self.t_selfie.blockSignals(True); self.t_selfie.setChecked(ev.get("face_search", True)); self.t_selfie.blockSignals(False)
+        i = self.giorni.findData(ev.get("face_retention_days", 30))
+        self.giorni.blockSignals(True); self.giorni.setCurrentIndex(max(0, i)); self.giorni.blockSignals(False)
+        self.griglia.clear()
+        self.items.clear()
+        self.b_corrente.setText("")
+        try:
+            foto = self.cloud.foto(ev["id"])
+        except Exception as e:
+            foto = []
+            self.b_corrente.setText(f"Errore di lettura: {e}")
+        cache = CACHE / ev["id"]
+        for f in foto:
+            nv = (f.get("faces") or [{"count": 0}])[0].get("count", 0)
+            self.aggiungi({"id": f["id"], "stato": f["stato"], "n_volti": nv, "mini": str(cache / f"{f['id']}.jpg")}, aggiorna=False)
+        self.aggiorna_numeri()
+        if foto:
+            self.scarica = ScaricaMiniature(self.cloud, ev, foto)
+            self.scarica.pronta.connect(self.miniatura_pronta)
+            self.scarica.start()
+
+    def aggiungi(self, d, aggiorna=True):
+        it = QListWidgetItem(miniatura(d["mini"], d["stato"], d["n_volti"]), "")
+        it.setData(Qt.UserRole, d)
+        self.griglia.addItem(it)
+        self.items[d["id"]] = it
+        self.vuoto.setVisible(False)
+        self.filtra()
+        if aggiorna:
+            self.aggiorna_numeri(locale=True)
+
+    def miniatura_pronta(self, pid, data):
+        it = self.items.get(pid)
+        if it:
+            d = it.data(Qt.UserRole)
+            it.setIcon(miniatura(data, d["stato"], d["n_volti"]))
+
+    def aggiorna_numeri(self, locale=False):
+        ds = [self.griglia.item(i).data(Qt.UserRole) for i in range(self.griglia.count())]
+        c = {"foto": len(ds), "con_volti": sum(d["stato"] == "volti" for d in ds),
+             "per_tutti": sum(d["stato"] == "per_tutti" for d in ds), "da_controllare": sum(d["stato"] == "da_controllare" for d in ds)}
+        for k, v in c.items():
+            self.n[k].setText(str(v))
+        for k, b in self.tab_btn.items():
+            n = c["foto"] if k == "tutte" else c["con_volti" if k == "volti" else k]
+            b.setText(f"{ {'tutte': 'Tutte', 'volti': 'Con volti', 'per_tutti': 'Per tutti', 'da_controllare': 'Da controllare'}[k] } · {n}")
+        self.vuoto.setVisible(c["foto"] == 0)
+        if not (self.lavoro and self.lavoro.isRunning()):
+            self.anello.imposta(1.0 if c["foto"] else 0.0, "100%" if c["foto"] else "—", f"{c['foto']} foto")
+            self.b_foto.imposta(1.0 if c["foto"] else 0.0, f"{c['foto']}")
+
+    def filtra(self):
+        k = next((k for k, b in self.tab_btn.items() if b.isChecked()), "tutte")
+        for i in range(self.griglia.count()):
+            it = self.griglia.item(i)
+            it.setHidden(k != "tutte" and it.data(Qt.UserRole)["stato"] != k)
+
+    # --- azioni ---
+    def carica(self):
+        if self.lavoro and self.lavoro.isRunning():
+            self.lavoro.stop = True
+            self.b_carica.setText(" Interruzione…")
+            return
+        cartella = QFileDialog.getExistingDirectory(self, "Scegli la cartella delle foto dell'evento")
+        if not cartella:
+            return
+        from motore import IMG_EXT
+        files = sorted(str(p) for p in Path(cartella).rglob("*") if p.suffix.lower() in IMG_EXT and not p.name.startswith("."))
+        if not files:
+            QMessageBox.information(self, "Nova Picture", "In questa cartella non ci sono foto (RAW o JPG).")
+            return
+        self.lavoro = Importa(self.cloud, self.evento, files)
+        self.lavoro.avanzamento.connect(self.avanza)
+        self.lavoro.foto.connect(self.aggiungi)
+        self.lavoro.errore.connect(lambda m: self.b_corrente.setText("Attenzione: " + m))
+        self.lavoro.finished.connect(self.finito)
+        self.b_carica.setText(" Interrompi")
+        self.stato_analisi.setText("Avvio del motore volti…")
+        self.lavoro.start()
+
+    def avanza(self, i, tot, nome):
+        self.anello.imposta(i / tot if tot else 0, f"{int(100 * i / tot) if tot else 0}%", f"{i} di {tot}")
+        self.b_foto.imposta(i / tot if tot else 0, f"{i}/{tot}")
+        self.stato_analisi.setText("Fatta su questo computer: i volti non vengono inviati a nessuno.")
+        if nome:
+            self.b_corrente.setText(f"Sto elaborando {nome}")
+
+    def finito(self):
+        self.b_carica.setText(" Carica foto")
+        self.b_corrente.setText("Caricamento completato.")
+        self.aggiorna_numeri()
+
+    def menu_foto(self, pos):
+        sel = self.griglia.selectedItems()
+        if not sel:
+            return
+        m = QMenu(self)
+        azioni = {m.addAction("Metti in «Per tutti»"): "per_tutti", m.addAction("Metti in «Da controllare»"): "da_controllare"}
+        scelta = m.exec(self.griglia.mapToGlobal(pos))
+        if scelta in azioni:
+            stato = azioni[scelta]
+            for it in sel:
+                d = it.data(Qt.UserRole)
+                if d["stato"] == "volti":
+                    continue  # le foto con volti restano ritrovabili col selfie
+                try:
+                    self.cloud.imposta_stato(self.evento["id"], d["id"], stato)
+                    d["stato"] = stato
+                    it.setData(Qt.UserRole, d)
+                    it.setIcon(miniatura(d["mini"], stato, d["n_volti"]))
+                except Exception as e:
+                    QMessageBox.warning(self, "Nova Picture", f"Non aggiornata: {e}")
+            self.aggiorna_numeri()
+            self.filtra()
+
+    def salva_impostazione(self, **campi):
+        if self.evento:
+            try:
+                self.cloud.aggiorna_evento(self.evento["id"], **campi)
+                self.evento.update(campi)
+            except Exception as e:
+                QMessageBox.warning(self, "Nova Picture", f"Impostazione non salvata: {e}")
+
+    def vista_invitato(self):
+        if self.evento:
+            webbrowser.open(self.cloud.url_invitati(self.evento["slug"]))
+
+    def salva_qr(self):
+        if not self.evento:
+            return
+        f, _ = QFileDialog.getSaveFileName(self, "Salva il QR", f"QR {self.evento['name']}.png", "Immagine PNG (*.png)")
+        if f:
+            import qrcode
+            qrcode.make(self.cloud.url_invitati(self.evento["slug"]), box_size=20, border=2).save(f)
+
+
+class Finestra(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        from cloud import Cloud
+        self.setWindowTitle("Nova Picture")
+        self.resize(1440, 900)
+        self.setMinimumSize(1180, 760)
+        self.cloud = Cloud()
+        sf = Sfondo()
+        sf.setObjectName("radice")
+        self.setCentralWidget(sf)
+        h = QHBoxLayout(sf)
+        h.setContentsMargins(24, 24, 24, 24)
+        h.setSpacing(20)
+        self.rail = card()
+        self.rail.setFixedWidth(76)
+        rv = QVBoxLayout(self.rail)
+        rv.setContentsMargins(14, 18, 14, 18)
+        rv.setSpacing(14)
+        logo = QLabel()
+        logo.setPixmap(icona("logo", lato=36).pixmap(36, 36))
+        logo.setAlignment(Qt.AlignCenter)
+        rv.addWidget(logo)
+        rv.addSpacing(10)
+        self.gruppo = QButtonGroup(self)
+        self.b_eventi = self.bottone_rail("eventi", "Eventi", rv)
+        self.b_evento = self.bottone_rail("foto", "Evento aperto", rv)
+        rv.addStretch()
+        b_esci = QPushButton()
+        b_esci.setObjectName("rail")
+        b_esci.setIcon(icona("esci", MU))
+        b_esci.setIconSize(QSize(22, 22))
+        b_esci.setToolTip("Esci")
+        b_esci.clicked.connect(self.esci)
+        rv.addWidget(b_esci)
+        h.addWidget(self.rail)
+        self.pile = QStackedWidget()
+        h.addWidget(self.pile, 1)
+        self.accesso = Accesso(self.cloud)
+        self.eventi = Eventi(self.cloud)
+        self.evento = Evento(self.cloud)
+        for w in (self.accesso, self.eventi, self.evento):
+            self.pile.addWidget(w)
+        self.accesso.entrato.connect(self.mostra_eventi)
+        self.eventi.apri.connect(self.apri_evento)
+        self.b_eventi.clicked.connect(self.mostra_eventi)
+        self.b_evento.clicked.connect(lambda: self.pile.setCurrentWidget(self.evento) if self.evento.evento else None)
+        self.rail.setVisible(False)
+        self.pile.setCurrentWidget(self.accesso)
+
+    def bottone_rail(self, nome, suggerimento, layout):
+        b = QPushButton()
+        b.setObjectName("rail")
+        b.setCheckable(True)
+        b.setIcon(icona(nome, "#8FB6FF"))
+        b.setIconSize(QSize(22, 22))
+        b.setToolTip(suggerimento)
+        self.gruppo.addButton(b)
+        layout.addWidget(b, 0, Qt.AlignHCenter)
+        return b
+
+    def mostra_eventi(self):
+        self.rail.setVisible(True)
+        self.b_eventi.setChecked(True)
+        self.eventi.aggiorna()
+        self.pile.setCurrentWidget(self.eventi)
+
+    def apri_evento(self, ev):
+        self.b_evento.setChecked(True)
+        self.evento.apri(ev)
+        self.pile.setCurrentWidget(self.evento)
+
+    def esci(self):
+        try:
+            self.cloud.esci()
+        except Exception:
+            pass
+        self.rail.setVisible(False)
+        self.pile.setCurrentWidget(self.accesso)
+
+
+def main():
+    if "--prova" in sys.argv:          # usato dalla costruzione automatica: verifica che i moduli si carichino
+        import motore, cloud, qrcode, rawpy, onnxruntime, mediapipe  # noqa: F401
+        print("Nova Picture: moduli ok")
+        return
+    app = QApplication(sys.argv)
+    app.setApplicationName("Nova Picture")
+    for f in (BASE / "font").glob("*.ttf"):
+        QFontDatabase.addApplicationFont(str(f))
+    app.setFont(QFont("Inter", 10))
+    app.setStyleSheet(QSS)
+    app.setWindowIcon(icona("logo", lato=64))
+    w = Finestra()
+    w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

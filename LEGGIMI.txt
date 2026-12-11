@@ -1,0 +1,38 @@
+NOVA PICTURE - versione di prova 0.1 (11 dicembre 2026)
+
+COSA FA
+- Accesso del fotografo (account Supabase del progetto nova-picture, server in UE)
+- Eventi: crea un evento; nasce in automatico l'album "Per tutti"
+- Carica foto: scegli la cartella dell'evento (RAW Sony/Canon/Nikon... o JPG).
+  Per ogni foto, su questo computer:
+    * trova i volti e ne calcola il codice (nessuna immagine di volto viene inviata)
+    * foto con volti utilizzabili  -> "Con volti" (ritrovabili dall'invitato col selfie)
+    * foto senza nessuna persona   -> "Per tutti" (allestimento, dettagli)
+    * persone senza volto utile (di spalle, volto buio/mosso/tagliato) -> "Da controllare"
+  Poi carica online una versione web (2048 px) e una miniatura.
+- Tasto destro su una o più foto: sposta in "Per tutti" o "Da controllare"
+- QR dell'evento (con "Salva QR" in PNG per la stampa)
+- Privacy: ricerca con selfie on/off, cancellazione dei codici dei volti dopo 7/30/60/90 giorni
+
+INSTALLAZIONE
+- Mac: apri il .dmg e trascina Nova Picture in Applicazioni.
+  Primo avvio (app non ancora firmata): Impostazioni di Sistema > Privacy e sicurezza > "Apri comunque".
+- Windows: avvia Nova-Picture-...-setup.exe. Se compare "Windows ha protetto il PC":
+  "Ulteriori informazioni" > "Esegui comunque".
+- Al primo caricamento di foto il programma scarica il modello di riconoscimento (260 MB), una volta sola.
+
+ACCOUNT
+- "Crea un account" con la tua email: arriva una mail di conferma, poi entri.
+- Account di prova (da cancellare): prova@novapicture.test / Prova-NovaPicture-2026
+
+NON ANCORA PRONTO
+- La pagina web per gli invitati (il QR punta già al suo indirizzo, ma non è ancora pubblicata)
+- Il limite di ricerche per telefono (si fa insieme alla pagina invitati)
+- Firma digitale degli installer (toglie gli avvisi al primo avvio): serve account sviluppatore Apple e certificato Windows
+- I volti di profilo vengono riconosciuti poco: nella prova maternity il ragazzo, quasi sempre
+  di profilo, non è stato trovato; le sue foto finiscono in "Da controllare" o restano con 1 volto.
+
+LICENZE DEI MODELLI (tutte con uso commerciale permesso)
+- YuNet (rilevamento volti, OpenCV Zoo) - MIT
+- AuraFace glintr100 (riconoscimento) - Apache 2.0
+- MediaPipe selfie multiclass (sagome delle persone) - Apache 2.0

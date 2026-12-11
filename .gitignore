@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+output/
+modelli/glintr100.onnx
+prova_ui*.py

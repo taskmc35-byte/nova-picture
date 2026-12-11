@@ -2,7 +2,8 @@ name: Installer
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths-ignore: ["LEGGIMI.txt"]
   workflow_dispatch:
 
 permissions:
@@ -34,17 +35,22 @@ jobs:
         run: ./dist/"Nova Picture.app"/Contents/MacOS/"Nova Picture" --prova || true
       - name: Crea il .dmg
         run: |
-          VERSIONE="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = "tag" ] || VERSIONE="dev"
+          VERSIONE="$(cat VERSIONE | tr -d '[:space:]')"
           mkdir -p dmg && cp -R "dist/Nova Picture.app" dmg/ && ln -s /Applications dmg/Applicazioni
           hdiutil create -volname "Nova Picture" -srcfolder dmg -ov -format UDZO "Nova-Picture-$VERSIONE-${{ matrix.nome }}.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.nome }}
           path: "*.dmg"
+      - name: Leggi versione
+        id: ver
+        run: echo "v=$(cat VERSIONE | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
       - name: Pubblica nella release
-        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Nova Picture ${{ steps.ver.outputs.v }}
+          target_commitish: ${{ github.sha }}
           files: "*.dmg"
 
   windows:
@@ -63,7 +69,7 @@ jobs:
       - name: Crea l'installer
         shell: pwsh
         run: |
-          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "dev" }
+          $v = (Get-Content VERSIONE -Raw).Trim()
           $env:NP_VERSIONE = $v
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
@@ -71,8 +77,14 @@ jobs:
         with:
           name: Windows
           path: output/*.exe
+      - name: Leggi versione
+        id: ver
+        shell: pwsh
+        run: echo "v=$((Get-Content VERSIONE -Raw).Trim())" >> $env:GITHUB_OUTPUT
       - name: Pubblica nella release
-        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: Nova Picture ${{ steps.ver.outputs.v }}
+          target_commitish: ${{ github.sha }}
           files: output/*.exe

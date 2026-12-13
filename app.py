@@ -245,7 +245,13 @@ def qr_pixmap(testo, lato=132):
 
 ETICHETTE = {"volti": ("volti", "rgba(77,141,255,90)", "#BFD4FF", "#4D8DFF"),
              "per_tutti": ("Per tutti", "rgba(255,255,255,50)", "#FFFFFF", "#FFFFFF"),
-             "da_controllare": ("Da controllare", "rgba(255,138,61,70)", "#FFC49E", "#FF8A3D")}
+             "da_controllare": ("Da controllare", "rgba(255,138,61,70)", "#FFC49E", "#FF8A3D"),
+             "assegnata": ("Assegnata a mano", "rgba(139,92,255,80)", "#D9CCFF", "#8B5CFF")}
+
+
+def icona_foto(img, d):
+    """Miniatura con il badge giusto: le foto assegnate a mano hanno un badge loro."""
+    return miniatura(img, "assegnata" if d.get("manuale") else d["stato"], d["n_volti"])
 
 
 def miniatura(img_bytes_o_path, stato, n_volti, lato=(196, 131)):
@@ -377,6 +383,177 @@ class ScaricaMiniature(QThread):
                     self.pronta.emit(f["id"], data)
                 except Exception:
                     pass
+
+
+class CaricaPersone(QThread):
+    """Raggruppa i volti dell'evento per persona e prepara un ritaglio del volto di ognuna."""
+    pronte = Signal(list)
+    volto = Signal(int, bytes)
+    errore = Signal(str)
+
+    def __init__(self, cloud, evento):
+        super().__init__()
+        self.cloud, self.evento = cloud, evento
+
+    def run(self):
+        import httpx
+        import numpy as np
+        import cv2
+        try:
+            persone = self.cloud.persone(self.evento["id"])
+        except Exception as e:
+            self.errore.emit(str(e))
+            return
+        self.pronte.emit(persone)
+        cache = CACHE / self.evento["id"] / "volti"
+        cache.mkdir(parents=True, exist_ok=True)
+        try:
+            links = self.cloud.link_temporanei([p["path"] for p in persone if p["path"]])
+        except Exception:
+            links = {}
+        for i, p in enumerate(persone):
+            box = p.get("box") or [0, 0, 1, 1]
+            nome = cache / f"{p['photo_id']}_{int(box[0] * 1e4)}_{int(box[1] * 1e4)}.jpg"
+            try:
+                if not nome.exists():
+                    u = links.get(p["path"])
+                    if not u:
+                        continue
+                    if u.startswith("/"):
+                        u = self.cloud.sb.supabase_url.rstrip("/") + "/storage/v1" + u
+                    img = cv2.imdecode(np.frombuffer(httpx.get(u, timeout=30).content, np.uint8), cv2.IMREAD_COLOR)
+                    h, w = img.shape[:2]
+                    x, y, bw, bh = box[0] * w, box[1] * h, box[2] * w, box[3] * h
+                    lato = max(bw, bh) * 1.8
+                    cx, cy = x + bw / 2, y + bh / 2
+                    x0, y0 = int(max(0, cx - lato / 2)), int(max(0, cy - lato / 2))
+                    x1, y1 = int(min(w, cx + lato / 2)), int(min(h, cy + lato / 2))
+                    ritaglio = cv2.resize(img[y0:y1, x0:x1], (192, 192), interpolation=cv2.INTER_AREA)
+                    nome.write_bytes(cv2.imencode(".jpg", ritaglio, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes())
+                self.volto.emit(i, nome.read_bytes())
+            except Exception:
+                pass
+
+
+def volto_tondo(dati, lato=96, scelto=False):
+    im = QImage()
+    if dati:
+        im.loadFromData(dati)
+    pm = QPixmap(lato * 2, lato * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    m = 8
+    cerchio = QPainterPath()
+    cerchio.addEllipse(QRectF(m, m, lato * 2 - 2 * m, lato * 2 - 2 * m))
+    p.setClipPath(cerchio)
+    p.fillRect(pm.rect(), QColor("#1B2540"))
+    if not im.isNull():
+        s = im.scaled(lato * 2, lato * 2, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        p.drawImage(QPointF((lato * 2 - s.width()) / 2, (lato * 2 - s.height()) / 2), s)
+    p.setClipping(False)
+    if scelto:
+        g = QConicalGradient(lato, lato, 90)
+        g.setColorAt(0, QColor(CY)); g.setColorAt(0.5, QColor(BL)); g.setColorAt(1, QColor(VI))
+        p.setPen(QPen(QBrush(g), 7)); p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(m, m, lato * 2 - 2 * m, lato * 2 - 2 * m))
+        p.setPen(Qt.NoPen); p.setBrush(QColor(BL))
+        p.drawEllipse(QRectF(lato * 2 - 58, lato * 2 - 58, 46, 46))
+        p.setPen(QPen(QColor("white"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        path = QPainterPath(QPointF(lato * 2 - 46, lato * 2 - 36))
+        path.lineTo(QPointF(lato * 2 - 38, lato * 2 - 27)); path.lineTo(QPointF(lato * 2 - 24, lato * 2 - 44))
+        p.drawPath(path)
+    p.end()
+    pm.setDevicePixelRatio(2)
+    ic = QIcon()
+    ic.addPixmap(pm, QIcon.Normal)
+    ic.addPixmap(pm, QIcon.Selected)    # niente velo di selezione: lo stato lo mostra l'anello
+    return ic
+
+
+class SceltaPersone(QDialog):
+    """Il fotografo indica chi c'è in una foto senza volto leggibile: la foto arriverà a quelle persone col selfie."""
+
+    def __init__(self, cloud, evento, foto, quante, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Chi c'è in questa foto?")
+        self.setStyleSheet(QSS)
+        self.persone, self.facce = [], {}
+        v = QVBoxLayout(self)
+        v.setContentsMargins(28, 26, 28, 24)
+        v.setSpacing(14)
+        h = QHBoxLayout(); h.setSpacing(18)
+        anteprima = QLabel()
+        im = QPixmap(foto["mini"]) if foto.get("mini") and os.path.exists(foto["mini"]) else QPixmap()
+        if not im.isNull():
+            anteprima.setPixmap(im.scaled(220, 220, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        anteprima.setFixedWidth(224)
+        h.addWidget(anteprima, 0, Qt.AlignTop)
+        col = QVBoxLayout(); col.setSpacing(6)
+        col.addWidget(etichetta("Chi c'è in questa foto?" if quante == 1 else f"Chi c'è in queste {quante} foto?", "h2"))
+        col.addWidget(etichetta("Seleziona una o più persone. Quando faranno il selfie, troveranno anche questa foto. "
+                                "Le persone sono raggruppate dai volti riconosciuti nell'evento.", "muto", wrap=True))
+        self.stato = etichetta("Raggruppo i volti dell'evento…", "muto")
+        col.addWidget(self.stato)
+        col.addStretch(1)
+        h.addLayout(col, 1)
+        v.addLayout(h)
+        self.lista = QListWidget()
+        self.lista.setViewMode(QListView.IconMode)
+        self.lista.setResizeMode(QListView.Adjust)
+        self.lista.setMovement(QListView.Static)
+        self.lista.setIconSize(QSize(96, 96))
+        self.lista.setGridSize(QSize(118, 136))
+        self.lista.setSpacing(4)
+        self.lista.setSelectionMode(QListWidget.MultiSelection)
+        self.lista.setStyleSheet("QListWidget::item:selected { background: transparent; } QListWidget::item { color: #9AA6C4; }")
+        self.lista.itemSelectionChanged.connect(self.aggiorna_scelta)
+        v.addWidget(self.lista, 1)
+        b = QHBoxLayout()
+        a = QPushButton("Annulla"); a.setObjectName("secondario"); a.clicked.connect(self.reject)
+        self.ok = QPushButton("Assegna"); self.ok.setObjectName("primario"); self.ok.setEnabled(False); self.ok.clicked.connect(self.accept)
+        b.addStretch(1); b.addWidget(a); b.addWidget(self.ok)
+        v.addLayout(b)
+        self.resize(760, 640)
+        self.lavoro = CaricaPersone(cloud, evento)
+        self.lavoro.pronte.connect(self.mostra)
+        self.lavoro.volto.connect(self.mostra_volto)
+        self.lavoro.errore.connect(lambda e: self.stato.setText(f"Errore: {e}"))
+        self.lavoro.start()
+
+    def mostra(self, persone):
+        self.persone = persone
+        if not persone:
+            self.stato.setText("In questo evento non c'è ancora nessun volto riconosciuto.")
+            return
+        self.stato.setText("1 persona riconosciuta" if len(persone) == 1 else f"{len(persone)} persone riconosciute")
+        for i, p in enumerate(persone):
+            it = QListWidgetItem(volto_tondo(None), f"{p['n_foto']} foto")
+            it.setTextAlignment(Qt.AlignHCenter)
+            it.setData(Qt.UserRole, i)
+            self.lista.addItem(it)
+
+    def mostra_volto(self, i, dati):
+        self.facce[i] = dati
+        it = self.lista.item(i)
+        if it:
+            it.setIcon(volto_tondo(dati, scelto=it.isSelected()))
+
+    def aggiorna_scelta(self):
+        for k in range(self.lista.count()):
+            it = self.lista.item(k)
+            it.setIcon(volto_tondo(self.facce.get(k), scelto=it.isSelected()))
+        n = len(self.lista.selectedItems())
+        self.ok.setEnabled(n > 0)
+        self.ok.setText("Assegna" if n <= 1 else f"Assegna a {n} persone")
+
+    def codici_scelti(self):
+        return [self.persone[it.data(Qt.UserRole)]["codice"] for it in self.lista.selectedItems()]
+
+    def done(self, r):
+        self.lavoro.wait(3000)
+        super().done(r)
 
 
 # ---------------- schermate ----------------
@@ -723,8 +900,11 @@ class Evento(QWidget):
             self.b_corrente.setText(f"Errore di lettura: {e}")
         cache = CACHE / ev["id"]
         for f in foto:
-            nv = (f.get("faces") or [{"count": 0}])[0].get("count", 0)
-            self.aggiungi({"id": f["id"], "stato": f["stato"], "n_volti": nv, "mini": str(cache / f"{f['id']}.jpg")}, aggiorna=False)
+            vv = f.get("faces") or []
+            nv = sum(1 for x in vv if not x.get("manuale"))
+            nm = sum(1 for x in vv if x.get("manuale"))
+            self.aggiungi({"id": f["id"], "stato": f["stato"], "n_volti": nv, "manuale": nm > 0 and nv == 0, "n_assegnate": nm,
+                           "mini": str(cache / f"{f['id']}.jpg")}, aggiorna=False)
         self.aggiorna_numeri()
         if foto:
             self.scarica = ScaricaMiniature(self.cloud, ev, foto)
@@ -732,7 +912,7 @@ class Evento(QWidget):
             self.scarica.start()
 
     def aggiungi(self, d, aggiorna=True):
-        it = QListWidgetItem(miniatura(d["mini"], d["stato"], d["n_volti"]), "")
+        it = QListWidgetItem(icona_foto(d["mini"], d), "")
         it.setData(Qt.UserRole, d)
         self.griglia.addItem(it)
         self.items[d["id"]] = it
@@ -745,7 +925,7 @@ class Evento(QWidget):
         it = self.items.get(pid)
         if it:
             d = it.data(Qt.UserRole)
-            it.setIcon(miniatura(data, d["stato"], d["n_volti"]))
+            it.setIcon(icona_foto(data, d))
 
     def aggiorna_numeri(self, locale=False):
         ds = [self.griglia.item(i).data(Qt.UserRole) for i in range(self.griglia.count())]
@@ -807,23 +987,57 @@ class Evento(QWidget):
         if not sel:
             return
         m = QMenu(self)
+        da_assegnare = [it for it in sel if it.data(Qt.UserRole)["stato"] == "da_controllare" or it.data(Qt.UserRole).get("manuale")]
+        a_chi = m.addAction("Indica chi c'è…") if da_assegnare else None
+        assegnate = [it for it in sel if it.data(Qt.UserRole).get("manuale")]
+        a_togli = m.addAction("Togli l'assegnazione") if assegnate else None
+        if a_chi or a_togli:
+            m.addSeparator()
         azioni = {m.addAction("Metti in «Per tutti»"): "per_tutti", m.addAction("Metti in «Da controllare»"): "da_controllare"}
         scelta = m.exec(self.griglia.mapToGlobal(pos))
+        if scelta is not None and scelta == a_chi:
+            self.indica_persone(da_assegnare)
+            return
+        if scelta is not None and scelta == a_togli:
+            self.applica_persone(assegnate, [])
+            return
         if scelta in azioni:
             stato = azioni[scelta]
             for it in sel:
                 d = it.data(Qt.UserRole)
-                if d["stato"] == "volti":
+                if d["stato"] == "volti" and not d.get("manuale"):
                     continue  # le foto con volti restano ritrovabili col selfie
+                if d.get("manuale"):
+                    self.cloud.assegna_persone(self.evento["id"], d["id"], [])
+                    d["manuale"], d["n_assegnate"] = False, 0
                 try:
                     self.cloud.imposta_stato(self.evento["id"], d["id"], stato)
                     d["stato"] = stato
                     it.setData(Qt.UserRole, d)
-                    it.setIcon(miniatura(d["mini"], stato, d["n_volti"]))
+                    it.setIcon(icona_foto(d["mini"], d))
                 except Exception as e:
                     QMessageBox.warning(self, "Nova Picture", f"Non aggiornata: {e}")
             self.aggiorna_numeri()
             self.filtra()
+
+    def indica_persone(self, items):
+        dlg = SceltaPersone(self.cloud, self.evento, items[0].data(Qt.UserRole), len(items), self)
+        if dlg.exec() == QDialog.Accepted:
+            self.applica_persone(items, dlg.codici_scelti())
+
+    def applica_persone(self, items, codici):
+        for it in items:
+            d = it.data(Qt.UserRole)
+            try:
+                stato = self.cloud.assegna_persone(self.evento["id"], d["id"], codici)
+            except Exception as e:
+                QMessageBox.warning(self, "Nova Picture", f"Assegnazione non salvata: {e}")
+                continue
+            d.update(stato=stato, manuale=bool(codici), n_assegnate=len(codici))
+            it.setData(Qt.UserRole, d)
+            it.setIcon(icona_foto(d["mini"], d))
+        self.aggiorna_numeri()
+        self.filtra()
 
     def salva_impostazione(self, **campi):
         if self.evento:

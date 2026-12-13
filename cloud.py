@@ -72,7 +72,57 @@ class Cloud:
         return pid
 
     def foto(self, event_id):
-        return self.sb.table("photos").select("id,thumb_path,album_id,width,height,stato,faces(count)").eq("event_id", event_id).order("created_at").execute().data
+        return self.sb.table("photos").select("id,thumb_path,album_id,width,height,stato,faces(manuale)").eq("event_id", event_id).order("created_at").execute().data
+
+    # ---------- persone dell'evento (per assegnare a mano le foto "da controllare") ----------
+    def persone(self, event_id, soglia=0.45):
+        """Raggruppa i volti riconosciuti dell'evento: un gruppo per persona.
+        Ritorna una lista di dict: codice (media normalizzata), n_foto, volto migliore (photo_id, path, box)."""
+        import json
+        import numpy as np
+        righe, da = [], 0
+        while True:
+            r = (self.sb.table("faces").select("photo_id,embedding,box,quality,photos(storage_path)")
+                 .eq("event_id", event_id).eq("manuale", False).range(da, da + 999).execute().data)
+            righe += r
+            if len(r) < 1000:
+                break
+            da += 1000
+        if not righe:
+            return []
+        E = np.array([json.loads(x["embedding"]) if isinstance(x["embedding"], str) else x["embedding"] for x in righe], np.float32)
+        E /= np.linalg.norm(E, axis=1, keepdims=True)
+        ordine = sorted(range(len(righe)), key=lambda i: -(righe[i].get("quality") or 0))
+        gruppi = []          # ognuno: somma dei codici, indici
+        for i in ordine:
+            if gruppi:
+                C = np.array([g["somma"] / np.linalg.norm(g["somma"]) for g in gruppi])
+                sim = C @ E[i]
+                j = int(sim.argmax())
+                if sim[j] >= soglia:
+                    gruppi[j]["somma"] += E[i]
+                    gruppi[j]["idx"].append(i)
+                    continue
+            gruppi.append({"somma": E[i].copy(), "idx": [i]})
+        out = []
+        for g in gruppi:
+            migliore = righe[g["idx"][0]]          # il primo inserito è il volto di qualità più alta
+            out.append({"codice": (g["somma"] / np.linalg.norm(g["somma"])).tolist(),
+                        "n_foto": len({righe[i]["photo_id"] for i in g["idx"]}),
+                        "photo_id": migliore["photo_id"], "box": migliore["box"],
+                        "path": (migliore.get("photos") or {}).get("storage_path")})
+        out.sort(key=lambda d: -d["n_foto"])
+        return out
+
+    def assegna_persone(self, event_id, photo_id, codici):
+        """La foto viene trovata con il selfie di queste persone. Sostituisce le assegnazioni precedenti."""
+        self.sb.table("faces").delete().eq("photo_id", photo_id).eq("manuale", True).execute()
+        if codici:
+            self.sb.table("faces").insert([{"photo_id": photo_id, "event_id": event_id, "manuale": True,
+                                            "embedding": "[" + ",".join(f"{x:.6f}" for x in c) + "]"} for c in codici]).execute()
+        stato = "volti" if codici else "da_controllare"
+        self.sb.table("photos").update({"stato": stato, "album_id": None}).eq("id", photo_id).execute()
+        return stato
 
     def link_temporanei(self, paths, secondi=3600):
         if not paths:

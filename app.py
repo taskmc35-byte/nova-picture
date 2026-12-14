@@ -194,6 +194,70 @@ class Interruttore(QAbstractButton):
         p.drawEllipse(QRectF(x, 4, 18, 18))
 
 
+def misura(b):
+    if b >= 1024 ** 3:
+        return f"{b / 1024 ** 3:.1f} GB".replace(".", ",")
+    return f"{b / 1024 ** 2:.0f} MB"
+
+
+class SpazioArchivio(QWidget):
+    """Spazio usato su Supabase rispetto al limite del piano, con una stima delle foto che si possono ancora caricare."""
+
+    def __init__(self, cloud):
+        super().__init__()
+        self.cloud = cloud
+        self.dati = None
+        self.setMinimumWidth(330)
+        self.setFixedHeight(64)
+        self.setToolTip("Spazio occupato dalle foto online (versioni per gli invitati, non i RAW).\n"
+                        "Il limite è quello del piano Supabase: si alza passando al piano a pagamento.")
+
+    def aggiorna(self):
+        try:
+            self.dati = self.cloud.spazio()
+        except Exception:
+            self.dati = None
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        d = self.dati or {}
+        usati, limite, n = int(d.get("usati", 0)), int(d.get("limite", 0)), int(d.get("foto", 0))
+        p.setFont(QFont("Sora", 11, QFont.DemiBold))
+        p.setPen(QColor(TX))
+        p.drawText(QRectF(0, 0, self.width(), 22), Qt.AlignLeft | Qt.AlignVCenter, "Spazio online")
+        p.setFont(QFont("Inter", 10))
+        p.setPen(QColor(MU))
+        destra = f"{misura(usati)} di {misura(limite)}" if limite else "…"
+        p.drawText(QRectF(0, 0, self.width(), 22), Qt.AlignRight | Qt.AlignVCenter, destra)
+        r = QRectF(0, 30, self.width(), 8)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(130, 160, 255, 36))
+        p.drawRoundedRect(r, 4, 4)
+        fr = min(1.0, usati / limite) if limite else 0
+        if fr > 0:
+            from PySide6.QtGui import QLinearGradient
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            if fr > 0.9:
+                g.setColorAt(0, QColor(OR)); g.setColorAt(1, QColor("#FF5A5A"))
+            else:
+                g.setColorAt(0, QColor(BL)); g.setColorAt(1, QColor(CY))
+            p.setBrush(QBrush(g))
+            p.drawRoundedRect(QRectF(r.x(), r.y(), max(8, r.width() * fr), r.height()), 4, 4)
+        if limite:
+            media = usati / n if n else 450 * 1024
+            restano = max(0, int((limite - usati) / media))
+            sotto = f"circa {restano:,} foto ancora".replace(",", ".") + f" · {n:,} caricate".replace(",", ".")
+            if fr > 0.9:
+                sotto = "Quasi pieno: " + sotto
+        else:
+            sotto = "Calcolo in corso…"
+        p.setPen(QColor(OR) if fr > 0.9 else QColor(MU))
+        p.drawText(QRectF(0, 44, self.width(), 20), Qt.AlignLeft | Qt.AlignVCenter, sotto)
+        p.end()
+
+
 class Barra(QWidget):
     def __init__(self, nome):
         super().__init__()
@@ -682,6 +746,9 @@ class Eventi(QWidget):
         col.addWidget(etichetta("Crea un evento, carica le foto: i volti si analizzano su questo computer.", "muto"))
         h.addLayout(col)
         h.addStretch()
+        self.spazio = SpazioArchivio(self.cloud)
+        h.addWidget(self.spazio)
+        h.addSpacing(28)
         b = QPushButton(" Nuovo evento")
         b.setIcon(icona("piu", "#FFFFFF", 18))
         b.setObjectName("primario")
@@ -706,6 +773,7 @@ class Eventi(QWidget):
         v.addWidget(contenitore, 1)
 
     def aggiorna(self):
+        self.spazio.aggiorna()
         self.lista.clear()
         try:
             evs = self.cloud.eventi()
@@ -1194,6 +1262,10 @@ class Evento(QWidget):
         self.b_corrente = etichetta("", "muto", wrap=True)
         sv.addWidget(self.b_foto)
         sv.addWidget(self.b_corrente)
+        sv.addSpacing(6)
+        self.spazio = SpazioArchivio(self.cloud)
+        self.spazio.setMinimumWidth(0)
+        sv.addWidget(self.spazio)
         sv.addStretch()
         destra.addWidget(so, 1)
         destra.setContentsMargins(0, 0, 0, 0)
@@ -1238,6 +1310,7 @@ class Evento(QWidget):
         self.password.setText(pw)
         self.password.setVisible(bool(pw))
         self.aggiorna_statistiche()
+        self.spazio.aggiorna()
         i = self.giorni.findData(ev.get("face_retention_days", 30))
         self.giorni.blockSignals(True); self.giorni.setCurrentIndex(max(0, i)); self.giorni.blockSignals(False)
         self.griglia.clear()
@@ -1337,6 +1410,18 @@ class Evento(QWidget):
         if not files:
             QMessageBox.information(self, "Nova Picture", "In questa cartella non ci sono foto (RAW o JPG).")
             return
+        self.spazio.aggiorna()
+        d = self.spazio.dati or {}
+        if d.get("limite"):
+            media = d["usati"] / d["foto"] if d.get("foto") else 450 * 1024
+            restano = max(0, int((d["limite"] - d["usati"]) / media))
+            if len(files) > restano:
+                r = QMessageBox.question(self, "Nova Picture",
+                                         f"Stai per caricare {len(files)} foto, ma nello spazio online ne entrano circa {restano}.\n\n"
+                                         "Le foto oltre il limite potrebbero non caricarsi. Vuoi procedere lo stesso?",
+                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if r != QMessageBox.Yes:
+                    return
         self.lavoro = Importa(self.cloud, self.evento, files)
         self.lavoro.avanzamento.connect(self.avanza)
         self.lavoro.foto.connect(self.aggiungi)
@@ -1357,6 +1442,7 @@ class Evento(QWidget):
         self.b_carica.setText(" Carica foto")
         self.b_corrente.setText("Caricamento completato.")
         self.aggiorna_numeri()
+        self.spazio.aggiorna()
 
     def menu_foto(self, pos):
         sel = self.griglia.selectedItems()

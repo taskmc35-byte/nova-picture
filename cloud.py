@@ -74,6 +74,10 @@ class Cloud:
         if alb:
             self.sb.table("albums").update({"name": nome}).eq("id", alb).execute()
 
+    def spazio(self):
+        """Spazio delle foto su Supabase: byte usati, limite del piano, numero di foto."""
+        return self.sb.rpc("spazio_archiviazione").execute().data or {}
+
     def statistiche(self, event_id):
         return self.sb.rpc("riepilogo_statistiche", {"p_event": event_id}).execute().data or {}
 

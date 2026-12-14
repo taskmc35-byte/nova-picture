@@ -74,6 +74,9 @@ class Cloud:
         if alb:
             self.sb.table("albums").update({"name": nome}).eq("id", alb).execute()
 
+    def statistiche(self, event_id):
+        return self.sb.rpc("riepilogo_statistiche", {"p_event": event_id}).execute().data or {}
+
     def aggiorna_evento(self, event_id, **campi):
         return self.sb.table("events").update(campi).eq("id", event_id).execute().data
 

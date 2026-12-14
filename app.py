@@ -1147,7 +1147,43 @@ class Evento(QWidget):
             self.giorni.addItem(f"{g} giorni", g)
         self.giorni.currentIndexChanged.connect(lambda _: self.salva_impostazione(face_retention_days=self.giorni.currentData()))
         pv.addLayout(self.riga_opzione("Cancella i volti dopo", "Le foto restano", self.giorni))
+        self.t_password = Interruttore(False)
+        self.t_password.toggled.connect(self.cambia_protezione)
+        pv.addLayout(self.riga_opzione("Proteggi con password", "Facoltativa: la dai tu agli invitati", self.t_password))
+        self.password = QLineEdit()
+        self.password.setPlaceholderText("Scrivi la password e premi Invio")
+        self.password.setMaxLength(40)
+        self.password.editingFinished.connect(self.salva_password)
+        self.password.setVisible(False)
+        pv.addWidget(self.password)
         destra.addWidget(pr)
+
+        st = card()
+        stv = QVBoxLayout(st)
+        stv.setContentsMargins(22, 16, 22, 16)
+        stv.setSpacing(8)
+        sth = QHBoxLayout()
+        sth.addWidget(etichetta("Invitati", "h2"))
+        sth.addStretch()
+        b_agg = QPushButton("Aggiorna")
+        b_agg.setObjectName("tab")
+        b_agg.clicked.connect(self.aggiorna_statistiche)
+        sth.addWidget(b_agg)
+        stv.addLayout(sth)
+        gr = QGridLayout()
+        gr.setHorizontalSpacing(14)
+        gr.setVerticalSpacing(2)
+        self.stat = {}
+        for i, (k, t) in enumerate([("accessi", "hanno aperto l'album"), ("selfie_persone", "hanno fatto il selfie"),
+                                    ("download_persone", "hanno scaricato"), ("foto_scaricate", "foto scaricate")]):
+            n = etichetta("–", "numero")
+            self.stat[k] = n
+            gr.addWidget(n, (i // 2) * 2, i % 2)
+            gr.addWidget(etichetta(t, "muto"), (i // 2) * 2 + 1, i % 2)
+        stv.addLayout(gr)
+        self.stat_nota = etichetta("Conteggi anonimi per dispositivo.", "muto", wrap=True)
+        stv.addWidget(self.stat_nota)
+        destra.addWidget(st)
 
         so = card()
         sv = QVBoxLayout(so)
@@ -1161,8 +1197,14 @@ class Evento(QWidget):
         sv.addStretch()
         destra.addWidget(so, 1)
         destra.setContentsMargins(0, 0, 0, 0)
-        dw = QWidget()
-        dw.setLayout(destra)
+        dw_in = QWidget()
+        dw_in.setLayout(destra)
+        dw = QScrollArea()
+        dw.setWidget(dw_in)
+        dw.setWidgetResizable(True)
+        dw.setFrameShape(QFrame.NoFrame)
+        dw.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        dw.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         self.anteprima = Anteprima()
         self.anteprima.chiudi.connect(self.chiudi_anteprima)
         self.anteprima.passa.connect(self.passa_anteprima)
@@ -1191,6 +1233,11 @@ class Evento(QWidget):
         self.sotto.setText((ev.get("client_name") or "Senza cliente") + " · creato il " + ev["created_at"][:10])
         self.qr.setPixmap(qr_pixmap(self.cloud.url_invitati(ev["slug"])))
         self.t_selfie.blockSignals(True); self.t_selfie.setChecked(ev.get("face_search", True)); self.t_selfie.blockSignals(False)
+        pw = ev.get("password_invitati") or ""
+        self.t_password.blockSignals(True); self.t_password.setChecked(bool(pw)); self.t_password.blockSignals(False)
+        self.password.setText(pw)
+        self.password.setVisible(bool(pw))
+        self.aggiorna_statistiche()
         i = self.giorni.findData(ev.get("face_retention_days", 30))
         self.giorni.blockSignals(True); self.giorni.setCurrentIndex(max(0, i)); self.giorni.blockSignals(False)
         self.griglia.clear()
@@ -1577,6 +1624,34 @@ class Evento(QWidget):
             it.setIcon(icona_foto(d["mini"], d))
         self.aggiorna_numeri()
         self.filtra()
+
+    def cambia_protezione(self, on):
+        self.password.setVisible(on)
+        if on:
+            self.password.setFocus()
+            if self.password.text().strip():
+                self.salva_password()
+        else:
+            self.salva_impostazione(password_invitati=None)
+            self.b_corrente.setText("Password tolta: l'album si apre con il solo QR.")
+
+    def salva_password(self):
+        pw = self.password.text().strip()
+        if not self.evento or not self.t_password.isChecked() or not pw or pw == (self.evento.get("password_invitati") or ""):
+            return
+        self.salva_impostazione(password_invitati=pw)
+        self.b_corrente.setText(f"Password impostata: «{pw}». Dalla agli invitati insieme al QR.")
+
+    def aggiorna_statistiche(self):
+        if not self.evento:
+            return
+        try:
+            d = self.cloud.statistiche(self.evento["id"])
+        except Exception:
+            return
+        for k, lab in self.stat.items():
+            lab.setText(str(d.get(k, 0)))
+        self.stat_nota.setText(f"Conteggi anonimi per dispositivo · {d.get('selfie', 0)} ricerche, {d.get('visite', 0)} aperture in tutto.")
 
     def salva_impostazione(self, **campi):
         if self.evento:

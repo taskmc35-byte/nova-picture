@@ -632,6 +632,19 @@ class NuovoEvento(QDialog):
         self.resize(420, 260)
 
 
+def conferma_eliminazione(parent, domanda, dettaglio):
+    box = QMessageBox(parent)
+    box.setWindowTitle("Nova Picture")
+    box.setIcon(QMessageBox.Warning)
+    box.setText(domanda)
+    box.setInformativeText(dettaglio)
+    annulla = box.addButton("Annulla", QMessageBox.RejectRole)
+    elimina = box.addButton("Elimina", QMessageBox.DestructiveRole)
+    box.setDefaultButton(annulla)
+    box.exec()
+    return box.clickedButton() is elimina
+
+
 class Eventi(QWidget):
     apri = Signal(dict)
 
@@ -664,6 +677,8 @@ class Eventi(QWidget):
         self.lista.setMovement(QListView.Static)
         self.lista.itemDoubleClicked.connect(lambda it: self.apri.emit(it.data(Qt.UserRole)))
         self.lista.itemClicked.connect(lambda it: self.apri.emit(it.data(Qt.UserRole)))
+        self.lista.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lista.customContextMenuRequested.connect(self.menu_evento)
         contenitore = card()
         cv = QVBoxLayout(contenitore)
         cv.setContentsMargins(20, 20, 20, 20)
@@ -703,6 +718,37 @@ class Eventi(QWidget):
         p.end()
         pm.setDevicePixelRatio(2)
         return QIcon(pm)
+
+    def menu_evento(self, pos):
+        it = self.lista.itemAt(pos)
+        if not it:
+            return
+        e = it.data(Qt.UserRole)
+        m = QMenu(self)
+        a_apri = m.addAction("Apri")
+        m.addSeparator()
+        a_elimina = m.addAction("Elimina evento…")
+        scelta = m.exec(self.lista.mapToGlobal(pos))
+        if scelta == a_apri:
+            self.apri.emit(e)
+        elif scelta == a_elimina:
+            self.elimina(e)
+
+    def elimina(self, e):
+        if not conferma_eliminazione(self, f"Eliminare l'evento «{e['name']}»?",
+                                     "Verranno cancellate tutte le foto, i volti e l'album. Il QR code e la pagina "
+                                     "degli invitati smetteranno di funzionare.\n\nNon si può annullare."):
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.cloud.elimina_evento(e["id"])
+            import shutil
+            shutil.rmtree(CACHE / e["id"], ignore_errors=True)
+        except Exception as ex:
+            QMessageBox.warning(self, "Nova Picture", f"Evento non eliminato: {ex}")
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.aggiorna()
 
     def nuovo(self):
         d = NuovoEvento(self)
@@ -1006,7 +1052,12 @@ class Evento(QWidget):
         if a_chi or a_togli:
             m.addSeparator()
         azioni = {m.addAction("Metti in «Per tutti»"): "per_tutti", m.addAction("Metti in «Da controllare»"): "da_controllare"}
+        m.addSeparator()
+        a_elimina = m.addAction("Elimina la foto…" if len(sel) == 1 else f"Elimina {len(sel)} foto…")
         scelta = m.exec(self.griglia.mapToGlobal(pos))
+        if scelta is not None and scelta == a_elimina:
+            self.elimina_foto(sel)
+            return
         if scelta is not None and scelta == a_chi:
             self.indica_persone(da_assegnare)
             return
@@ -1031,6 +1082,34 @@ class Evento(QWidget):
                     QMessageBox.warning(self, "Nova Picture", f"Non aggiornata: {e}")
             self.aggiorna_numeri()
             self.filtra()
+
+    def elimina_foto(self, items):
+        n = len(items)
+        if not conferma_eliminazione(self, "Eliminare questa foto?" if n == 1 else f"Eliminare {n} foto?",
+                                     "Spariranno anche dalla pagina degli invitati. Le foto originali sul tuo disco non vengono toccate.\n\nNon si può annullare."):
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self.cloud.elimina_foto(self.evento["id"], [it.data(Qt.UserRole)["id"] for it in items])
+            for it in items:
+                d = it.data(Qt.UserRole)
+                self.items.pop(d["id"], None)
+                self.griglia.takeItem(self.griglia.row(it))
+                try:
+                    os.remove(d["mini"])
+                except OSError:
+                    pass
+        except Exception as e:
+            QMessageBox.warning(self, "Nova Picture", f"Foto non eliminate: {e}")
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.aggiorna_numeri()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.griglia.selectedItems():
+            self.elimina_foto(self.griglia.selectedItems())
+        else:
+            super().keyPressEvent(e)
 
     def indica_persone(self, items):
         dlg = SceltaPersone(self.cloud, self.evento, items[0].data(Qt.UserRole), len(items), self)

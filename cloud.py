@@ -80,6 +80,32 @@ class Cloud:
                                             "embedding": "[" + ",".join(f"{x:.6f}" for x in v["codice"]) + "]"} for v in volti]).execute()
         return pid
 
+    def _rimuovi_file(self, percorsi):
+        st = self.sb.storage.from_(BUCKET)
+        percorsi = [x for x in percorsi if x]
+        for i in range(0, len(percorsi), 100):
+            st.remove(percorsi[i:i + 100])
+
+    def elimina_foto(self, event_id, photo_ids):
+        """Toglie le foto (file, volti e righe). Non si può annullare."""
+        for i in range(0, len(photo_ids), 100):
+            blocco = photo_ids[i:i + 100]
+            righe = self.sb.table("photos").select("storage_path,thumb_path").in_("id", blocco).execute().data
+            self._rimuovi_file([r["storage_path"] for r in righe] + [r["thumb_path"] for r in righe])
+            self.sb.table("photos").delete().in_("id", blocco).execute()   # i volti si cancellano con la foto
+
+    def elimina_evento(self, event_id):
+        """Cancella l'evento con tutte le foto, i volti e gli album. Prima i file: dopo non avremmo più il permesso."""
+        da = 0
+        while True:
+            righe = (self.sb.table("photos").select("storage_path,thumb_path").eq("event_id", event_id)
+                     .range(da, da + 999).execute().data)
+            self._rimuovi_file([r["storage_path"] for r in righe] + [r["thumb_path"] for r in righe])
+            if len(righe) < 1000:
+                break
+            da += 1000
+        self.sb.table("events").delete().eq("id", event_id).execute()
+
     def foto(self, event_id):
         return self.sb.table("photos").select("id,thumb_path,album_id,width,height,stato,faces(manuale)").eq("event_id", event_id).order("created_at").execute().data
 

@@ -52,8 +52,9 @@ h1{font:600 clamp(30px,8.6vw,40px)/1.08 Sora,sans-serif;letter-spacing:-.02em;ma
 .anello svg{position:absolute;inset:0;animation:gira 1.4s linear infinite}
 @keyframes gira{to{transform:rotate(360deg)}}
 /* risultati */
-.schede{display:flex;gap:6px;padding:5px;margin:4px 0 16px}
-.schede button{flex:1;height:42px;border:0;border-radius:12px;background:none;color:var(--mu);font:600 14px Sora,sans-serif;cursor:pointer}
+.schede{display:flex;gap:6px;padding:5px;margin:4px 0 16px;overflow-x:auto;scrollbar-width:none}
+.schede::-webkit-scrollbar{display:none}
+.schede button{flex:1 0 auto;min-width:30%;height:42px;padding:0 14px;border:0;border-radius:12px;background:none;color:var(--mu);font:600 14px Sora,sans-serif;cursor:pointer;white-space:nowrap}
 .schede button.on{background:rgba(255,255,255,.09);color:var(--tx);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
 .schede b{font-weight:600;color:var(--cy);margin-left:6px}
 .schede span{display:inline-block;max-width:9.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
@@ -136,10 +137,7 @@ footer{margin-top:30px;text-align:center;color:#5E6B8C;font-size:12px}
     <h1 id="ga-titolo" style="font-size:28px;margin-top:22px"></h1>
     <p class="sotto" id="ga-sotto"></p>
     <div id="ga-avviso" class="avviso nascosto"></div>
-    <div class="schede vetro" id="ga-schede">
-      <button data-v="mie" class="on">Le tue foto<b id="n-mie">0</b></button>
-      <button data-v="tutti"><span id="nome-tutti">Per tutti</span><b id="n-tutti">0</b></button>
-    </div>
+    <div class="schede vetro" id="ga-schede"></div>
     <div class="griglia" id="griglia"></div>
     <div class="vuoto vetro nascosto" id="vuoto">
       <h2 style="font:600 18px Sora;margin:0" id="vuoto-titolo"></h2>
@@ -176,7 +174,7 @@ const FUNZIONE = "https://wvlwwknvycvbsiynkshv.supabase.co/functions/v1/invitati
 const CHIAVE = "sb_publishable_wYbovAuBpPHHkG-oGLfaEg_wPE1RHTE";
 const $ = (id) => document.getElementById(id);
 const slug = (location.pathname.match(/\/e\/([a-f0-9]{8,40})/) || [])[1];
-const stato = { evento: null, mie: [], tutti: [], vista: "mie", cercato: false, i: 0 };
+const stato = { evento: null, mie: [], album: [], vista: "mie", cercato: false, i: 0 };
 
 function mostra(id) {
   for (const s of ["s-carica", "s-errore", "s-benvenuto", "s-ricerca", "s-galleria"]) $(s).classList.toggle("nascosto", s !== id);
@@ -194,15 +192,13 @@ async function avvia() {
   try { stato.evento = await chiama({ azione: "evento" }); } catch { return errore(); }
   const e = stato.evento;
   document.title = `${e.nome} · Le tue foto`;
-  stato.tutti = e.album.flatMap((a) => a.foto);
-  stato.nomeTutti = (e.album[0] && e.album[0].nome) || "Per tutti";
-  $("nome-tutti").textContent = stato.nomeTutti;
-  $("b-solo-tutti").textContent = `Guarda solo l'album «${stato.nomeTutti}»`;
+  stato.album = e.album.filter((a) => a.foto.length);
+  $("b-solo-tutti").textContent = stato.album.length === 1 ? `Guarda l'album «${stato.album[0].nome}»` : "Guarda gli album dell'evento";
   $("ev-nome").textContent = e.nome;
   $("ev-cliente").textContent = e.cliente || "";
   $("ev-giorni").textContent = e.giorni_volti;
-  if (!e.ricerca_volto) return galleria("tutti");
-  if (!stato.tutti.length) $("b-solo-tutti").classList.add("nascosto");
+  if (!e.ricerca_volto) return galleria(stato.album[0] ? stato.album[0].id : "mie");
+  if (!stato.album.length) $("b-solo-tutti").classList.add("nascosto");
   mostra("s-benvenuto");
 }
 function errore() { mostra("s-errore"); }
@@ -212,7 +208,7 @@ $("ok-consenso").addEventListener("change", (ev) => {
   if (ev.target.checked) fetch("/api/codice").catch(() => {}); // prepara il riconoscimento mentre l'invitato si mette in posa
 });
 $("b-selfie").addEventListener("click", () => $("file-selfie").click());
-$("b-solo-tutti").addEventListener("click", () => galleria("tutti"));
+$("b-solo-tutti").addEventListener("click", () => galleria(stato.album[0].id));
 $("b-rifai").addEventListener("click", () => {
   if (stato.evento.ricerca_volto) { $("ok-consenso").checked = true; $("b-selfie").disabled = false; $("file-selfie").click(); }
 });
@@ -252,10 +248,10 @@ $("file-selfie").addEventListener("change", async (ev) => {
     $("ricerca-stato").textContent = "Cerco tra le foto dell'evento…";
     const res = await chiama({ azione: "cerca", codice: d.codice });
     stato.mie = res.foto; stato.cercato = true;
-    galleria(stato.mie.length || !stato.tutti.length ? "mie" : "tutti");
+    galleria(stato.mie.length || !stato.album.length ? "mie" : stato.album[0].id);
   } catch (e) {
     const msg = MESSAGGI[e.codice] || "Qualcosa non ha funzionato. Controlla la connessione e riprova.";
-    galleria(stato.cercato ? stato.vista : "tutti", msg);
+    galleria(stato.cercato ? stato.vista : (stato.album[0] ? stato.album[0].id : "mie"), msg);
   } finally {
     URL.revokeObjectURL($("anteprima").src);
   }
@@ -270,20 +266,38 @@ function galleria(vista, avviso) {
   $("ga-avviso").textContent = avviso || "";
   $("ga-avviso").classList.toggle("nascosto", !avviso);
   const conSelfie = e.ricerca_volto;
-  $("ga-schede").classList.toggle("nascosto", !conSelfie);
+  const schede = $("ga-schede");
+  schede.innerHTML = "";
+  const voci = (conSelfie ? [{ id: "mie", nome: "Le tue foto", n: stato.cercato ? stato.mie.length : "–" }] : [])
+    .concat(stato.album.map((a) => ({ id: a.id, nome: a.nome, n: a.foto.length })));
+  for (const v of voci) {
+    const b = document.createElement("button");
+    b.dataset.v = v.id;
+    const t = document.createElement("span"); t.textContent = v.nome;
+    const n = document.createElement("b"); n.textContent = v.n;
+    b.append(t, n);
+    b.onclick = () => vedi(v.id);
+    schede.append(b);
+  }
+  schede.classList.toggle("nascosto", voci.length < 2);
   $("b-rifai").classList.toggle("nascosto", !conSelfie);
   $("b-rifai").textContent = stato.cercato ? "Rifai il selfie" : "Fai il selfie";
-  $("n-mie").textContent = stato.cercato ? stato.mie.length : "–";
-  $("n-tutti").textContent = stato.tutti.length;
   mostra("s-galleria");
   vedi(vista);
 }
 
-function lista() { return stato.vista === "mie" ? stato.mie : stato.tutti; }
+function lista() {
+  if (stato.vista === "mie") return stato.mie;
+  const a = stato.album.find((x) => x.id === stato.vista);
+  return a ? a.foto : [];
+}
 
 function vedi(v) {
   stato.vista = v;
-  document.querySelectorAll("#ga-schede button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  document.querySelectorAll("#ga-schede button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.v === v);
+    if (b.dataset.v === v) b.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  });
   const L = lista(), g = $("griglia");
   g.innerHTML = "";
   L.forEach((f, i) => {
@@ -301,10 +315,9 @@ function vedi(v) {
   if (vuota) {
     if (v === "mie" && !stato.cercato) { $("vuoto-titolo").textContent = "Fai un selfie"; $("vuoto-testo").textContent = "Così ti mostriamo le foto in cui ci sei tu."; }
     else if (v === "mie") { $("vuoto-titolo").textContent = "Nessuna foto trovata"; $("vuoto-testo").textContent = "Prova un selfie con più luce, guardando dritto la fotocamera. Le foto potrebbero anche essere ancora in caricamento."; }
-    else { $("vuoto-titolo").textContent = "Ancora niente qui"; $("vuoto-testo").textContent = `Le foto di «${stato.nomeTutti}» arriveranno a breve.`; }
+    else { $("vuoto-titolo").textContent = "Ancora niente qui"; $("vuoto-testo").textContent = "Le foto di questo album arriveranno a breve."; }
   }
 }
-document.querySelectorAll("#ga-schede button").forEach((b) => b.addEventListener("click", () => vedi(b.dataset.v)));
 
 // visore
 function apri(i) { stato.i = i; $("visore").hidden = false; document.body.style.overflow = "hidden"; disegna(); }

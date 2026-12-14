@@ -40,6 +40,31 @@ class Cloud:
         r = self.sb.table("albums").select("id").eq("event_id", event_id).eq("is_public", True).limit(1).execute().data
         return r[0]["id"] if r else None
 
+    # ---------- album pubblici (una foto sta in un solo album) ----------
+    def album(self, event_id):
+        return self.sb.table("albums").select("id,name,sort").eq("event_id", event_id).order("sort").order("name").execute().data
+
+    def crea_album(self, event_id, nome):
+        es = self.album(event_id)
+        sort = (max((a["sort"] or 0) for a in es) + 1) if es else 0
+        return self.sb.table("albums").insert({"event_id": event_id, "name": nome, "is_public": True, "sort": sort}).execute().data[0]
+
+    def rinomina_album(self, album_id, nome):
+        self.sb.table("albums").update({"name": nome}).eq("id", album_id).execute()
+
+    def elimina_album(self, album_id):
+        """Le foto non vengono cancellate: escono dall'album e tornano private."""
+        self.sb.table("albums").delete().eq("id", album_id).execute()
+
+    def ordina_album(self, ids):
+        for i, a in enumerate(ids):
+            self.sb.table("albums").update({"sort": i}).eq("id", a).execute()
+
+    def metti_in_album(self, photo_ids, album_id):
+        """album_id None = togli dall'album (la foto torna privata)."""
+        for i in range(0, len(photo_ids), 100):
+            self.sb.table("photos").update({"album_id": album_id}).in_("id", photo_ids[i:i + 100]).execute()
+
     def nome_album_tutti(self, event_id):
         r = self.sb.table("albums").select("name").eq("event_id", event_id).eq("is_public", True).limit(1).execute().data
         return r[0]["name"] if r else None
@@ -60,8 +85,7 @@ class Cloud:
         return {"foto": foto, "volti": volti, "con_volti": n("volti"), "per_tutti": n("per_tutti"), "da_controllare": n("da_controllare")}
 
     def imposta_stato(self, event_id, photo_id, stato):
-        alb = self.album_per_tutti(event_id) if stato == "per_tutti" else None
-        return self.sb.table("photos").update({"stato": stato, "album_id": alb}).eq("id", photo_id).execute().data
+        return self.sb.table("photos").update({"stato": stato}).eq("id", photo_id).execute().data
 
     def url_invitati(self, slug):
         return URL_INVITATI + slug
@@ -107,7 +131,7 @@ class Cloud:
         self.sb.table("events").delete().eq("id", event_id).execute()
 
     def foto(self, event_id):
-        return self.sb.table("photos").select("id,thumb_path,album_id,width,height,stato,faces(manuale)").eq("event_id", event_id).order("created_at").execute().data
+        return self.sb.table("photos").select("id,thumb_path,storage_path,album_id,width,height,stato,faces(box,manuale)").eq("event_id", event_id).order("created_at").execute().data
 
     # ---------- persone dell'evento (per assegnare a mano le foto "da controllare") ----------
     def persone(self, event_id, soglia=0.45):
@@ -156,7 +180,7 @@ class Cloud:
             self.sb.table("faces").insert([{"photo_id": photo_id, "event_id": event_id, "manuale": True,
                                             "embedding": "[" + ",".join(f"{x:.6f}" for x in c) + "]"} for c in codici]).execute()
         stato = "volti" if codici else "da_controllare"
-        self.sb.table("photos").update({"stato": stato, "album_id": None}).eq("id", photo_id).execute()
+        self.sb.table("photos").update({"stato": stato}).eq("id", photo_id).execute()
         return stato
 
     def link_temporanei(self, paths, secondi=3600):

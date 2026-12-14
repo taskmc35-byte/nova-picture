@@ -7,14 +7,14 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QRectF, QPointF, QByteArray, QTimer
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QRectF, QPointF, QByteArray, QTimer, QMimeData
 from PySide6.QtGui import (QPainter, QColor, QRadialGradient, QConicalGradient, QPen, QPixmap, QIcon, QFont,
-                           QFontDatabase, QPainterPath, QImage, QBrush, QAction)
+                           QFontDatabase, QPainterPath, QImage, QBrush, QAction, QDrag)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QFrame, QLabel, QPushButton, QLineEdit, QVBoxLayout,
                                QHBoxLayout, QGridLayout, QStackedWidget, QListWidget, QListWidgetItem, QListView,
                                QFileDialog, QMessageBox, QAbstractButton, QSizePolicy, QButtonGroup, QComboBox,
-                               QDialog, QProgressBar, QScrollArea, QMenu, QGraphicsDropShadowEffect)
+                               QDialog, QProgressBar, QScrollArea, QMenu, QGraphicsDropShadowEffect, QInputDialog)
 
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 from motore import cartella_dati
@@ -69,6 +69,11 @@ ICONE = {
     "occhio": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     "piu": '<path d="M12 5v14M5 12h14"/>',
     "stampa": '<path d="M12 4v12m0 0 5-5m-5 5-5-5M4 20h16"/>',
+    "griglia": '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+    "album": '<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/>',
+    "sinistra": '<path d="M15 5l-7 7 7 7"/>',
+    "destra": '<path d="M9 5l7 7-7 7"/>',
+    "chiudi": '<path d="M6 6l12 12M18 6 6 18"/>',
     "logo": None,
 }
 
@@ -244,17 +249,22 @@ def qr_pixmap(testo, lato=132):
 
 
 ETICHETTE = {"volti": ("volti", "rgba(77,141,255,90)", "#BFD4FF", "#4D8DFF"),
-             "per_tutti": ("Per tutti", "rgba(255,255,255,50)", "#FFFFFF", "#FFFFFF"),
+             "per_tutti": ("Senza persone", "rgba(255,255,255,40)", "#E6EBF7", "#9AA6C4"),
              "da_controllare": ("Da controllare", "rgba(255,138,61,70)", "#FFC49E", "#FF8A3D"),
-             "assegnata": ("Assegnata a mano", "rgba(139,92,255,80)", "#D9CCFF", "#8B5CFF")}
+             "assegnata": ("Assegnata a mano", "rgba(139,92,255,80)", "#D9CCFF", "#8B5CFF"),
+             "album": ("Album", "rgba(59,231,255,45)", "#C9F8FF", "#3BE7FF")}
 
 
 def icona_foto(img, d):
-    """Miniatura con il badge giusto: le foto assegnate a mano hanno un badge loro."""
-    return miniatura(img, "assegnata" if d.get("manuale") else d["stato"], d["n_volti"])
+    """Miniatura con il badge giusto: album (pubblica), assegnata a mano, volti, da controllare."""
+    if d.get("album_id"):
+        return miniatura(img, "album", d["n_volti"], testo=d.get("album_nome") or "Album")
+    if d.get("manuale"):
+        return miniatura(img, "assegnata", d["n_volti"])
+    return miniatura(img, d["stato"], d["n_volti"])
 
 
-def miniatura(img_bytes_o_path, stato, n_volti, lato=(196, 131)):
+def miniatura(img_bytes_o_path, stato, n_volti, lato=(196, 131), testo=None):
     """Miniatura arrotondata con il badge di stato disegnato sopra."""
     im = QImage()
     if isinstance(img_bytes_o_path, (bytes, bytearray)):
@@ -275,11 +285,13 @@ def miniatura(img_bytes_o_path, stato, n_volti, lato=(196, 131)):
         s = im.scaled(W * 2, H * 2, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
         p.drawImage(QPointF((W * 2 - s.width()) / 2, (H * 2 - s.height()) / 2), s)
     p.setClipping(False)
-    testo, sfondo, colore, bordo = ETICHETTE.get(stato, ETICHETTE["volti"])
+    t0, sfondo, colore, bordo = ETICHETTE.get(stato, ETICHETTE["volti"])
+    testo = testo or t0
     if stato == "volti":
         testo = f"{n_volti} volt{'o' if n_volti == 1 else 'i'}" if n_volti else "volti"
     f = QFont("Inter", 19, QFont.DemiBold)
     p.setFont(f)
+    testo = p.fontMetrics().elidedText(testo, Qt.ElideRight, W * 2 - 60)
     tw = p.fontMetrics().horizontalAdvance(testo) + 28
     r = QRectF(W * 2 - tw - 14, 14, tw, 40)
     bg = QColor(sfondo) if not sfondo.startswith("rgba") else QColor(*[int(x) for x in sfondo[5:-1].split(",")])
@@ -324,7 +336,12 @@ class Importa(QThread):
         except Exception as e:
             self.errore.emit(f"Il motore volti non si avvia: {e}")
             return
-        alb = self.cloud.album_per_tutti(self.evento["id"])
+        try:
+            albs = self.cloud.album(self.evento["id"])
+        except Exception:
+            albs = []
+        alb = albs[0]["id"] if albs else None
+        nome_alb = albs[0]["name"] if albs else None
         cache = CACHE / self.evento["id"]
         cache.mkdir(parents=True, exist_ok=True)
         tot = len(self.files)
@@ -347,7 +364,10 @@ class Importa(QThread):
                 pid = self.cloud.carica_foto(self.evento["id"], web, th, img.shape[1], img.shape[0], v,
                                              album_id=alb if stato == "per_tutti" else None, stato=stato)
                 (cache / f"{pid}.jpg").write_bytes(th)
-                self.foto.emit({"id": pid, "stato": stato, "n_volti": len(v), "mini": str(cache / f"{pid}.jpg")})
+                in_album = alb if stato == "per_tutti" else None
+                self.foto.emit({"id": pid, "stato": stato, "n_volti": len(v), "mini": str(cache / f"{pid}.jpg"),
+                                "album_id": in_album, "album_nome": nome_alb if in_album else None,
+                                "boxes": [x["box"] for x in v], "path": f"{self.evento['id']}/{pid}.jpg"})
             except Exception as e:
                 self.errore.emit(f"{os.path.basename(f)}: {e}")
         self.avanzamento.emit(tot, tot, "")
@@ -761,14 +781,242 @@ class Eventi(QWidget):
                 QMessageBox.warning(self, "Nova Picture", f"Evento non creato: {e}")
 
 
+MIME_FOTO = "application/x-novapicture-foto"
+
+
+class GrigliaFoto(QListWidget):
+    """Griglia delle foto: si trascinano le foto selezionate sopra un album."""
+
+    def __init__(self):
+        super().__init__()
+        self._inizio = None
+
+    def mousePressEvent(self, e):
+        self._inizio = e.position().toPoint() if e.button() == Qt.LeftButton else None
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._inizio is not None and (e.buttons() & Qt.LeftButton) and \
+                (e.position().toPoint() - self._inizio).manhattanLength() > QApplication.startDragDistance() * 2:
+            it = self.itemAt(self._inizio)
+            if it is not None and it.isSelected():
+                sel = self.selectedItems()
+                ids = [x.data(Qt.UserRole)["id"] for x in sel]
+                mime = QMimeData()
+                mime.setData(MIME_FOTO, QByteArray("\n".join(ids).encode()))
+                drag = QDrag(self)
+                drag.setMimeData(mime)
+                pm = it.icon().pixmap(QSize(120, 80))
+                if len(ids) > 1:
+                    p = QPainter(pm)
+                    p.setRenderHint(QPainter.Antialiasing)
+                    p.setBrush(QColor(BL)); p.setPen(Qt.NoPen)
+                    p.drawEllipse(QRectF(pm.width() / pm.devicePixelRatio() - 34, 4, 30, 30))
+                    p.setPen(QColor("white")); p.setFont(QFont("Inter", 10, QFont.DemiBold))
+                    p.drawText(QRectF(pm.width() / pm.devicePixelRatio() - 34, 4, 30, 30), Qt.AlignCenter, str(len(ids)))
+                    p.end()
+                drag.setPixmap(pm)
+                self._inizio = None
+                drag.exec(Qt.CopyAction)
+                return
+        super().mouseMoveEvent(e)
+
+
+class ListaAlbum(QListWidget):
+    """Colonna degli album: accetta le foto trascinate dalla griglia."""
+    rilasciate = Signal(str, list)
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(False)
+        self._sotto = None
+
+    def _album_a(self, pos):
+        it = self.itemAt(pos)
+        return it if it is not None and it.data(Qt.UserRole) not in (None, "__tutte") else None
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasFormat(MIME_FOTO):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        it = self._album_a(e.position().toPoint())
+        if it is not None:
+            self.setCurrentItem(it)
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        it = self._album_a(e.position().toPoint())
+        if it is None:
+            e.ignore()
+            return
+        ids = bytes(e.mimeData().data(MIME_FOTO)).decode().split("\n")
+        e.acceptProposedAction()
+        self.rilasciate.emit(it.data(Qt.UserRole), [x for x in ids if x])
+
+
+class ScaricaGrande(QThread):
+    """Scarica la versione grande (2048 px) di una foto per l'anteprima, e la tiene in cache."""
+    pronta = Signal(str, bytes)
+
+    def __init__(self, cloud, evento, d):
+        super().__init__()
+        self.cloud, self.evento, self.d = cloud, evento, d
+
+    def run(self):
+        import httpx
+        f = CACHE / self.evento["id"] / "grandi" / f"{self.d['id']}.jpg"
+        try:
+            if not f.exists():
+                f.parent.mkdir(parents=True, exist_ok=True)
+                u = self.cloud.link_temporanei([self.d["path"]]).get(self.d["path"])
+                if not u:
+                    return
+                if u.startswith("/"):
+                    u = self.cloud.sb.supabase_url.rstrip("/") + "/storage/v1" + u
+                f.write_bytes(httpx.get(u, timeout=60).content)
+            self.pronta.emit(self.d["id"], f.read_bytes())
+        except Exception:
+            pass
+
+
+class Anteprima(QWidget):
+    """Pannello laterale con la foto selezionata in grande, i volti riconosciuti e le frecce."""
+    chiudi = Signal()
+    passa = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        c = card()
+        cv = QVBoxLayout(c)
+        cv.setContentsMargins(18, 16, 18, 18)
+        cv.setSpacing(12)
+        testa = QHBoxLayout()
+        self.titolo = etichetta("Anteprima", "h2")
+        testa.addWidget(self.titolo)
+        testa.addStretch()
+        self.b_prec, self.b_succ, b_x = QPushButton(), QPushButton(), QPushButton()
+        for b, ic, tip in ((self.b_prec, "sinistra", "Foto precedente (←)"), (self.b_succ, "destra", "Foto successiva (→)"), (b_x, "chiudi", "")):
+            b.setObjectName("secondario")
+            b.setIcon(icona(ic, TX, 18))
+            b.setIconSize(QSize(18, 18))
+            b.setFixedSize(44, 44)
+            b.setStyleSheet("padding: 0; min-height: 44px;")
+            if tip:
+                b.setToolTip(tip)
+            testa.addWidget(b)
+        self.b_prec.clicked.connect(lambda: self.passa.emit(-1))
+        self.b_succ.clicked.connect(lambda: self.passa.emit(1))
+        b_x.clicked.connect(self.chiudi.emit)
+        b_x.setToolTip("Chiudi l'anteprima (Esc)")
+        cv.addLayout(testa)
+        self.foto = QLabel()
+        self.foto.setAlignment(Qt.AlignCenter)
+        self.foto.setMinimumHeight(260)
+        self.foto.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        cv.addWidget(self.foto, 1)
+        self.info = etichetta("", "muto", wrap=True)
+        cv.addWidget(self.info)
+        self.t_volti = QPushButton("Mostra i volti riconosciuti")
+        self.t_volti.setObjectName("tab")
+        self.t_volti.setCheckable(True)
+        self.t_volti.setChecked(True)
+        self.t_volti.toggled.connect(lambda _: self._disegna())
+        cv.addWidget(self.t_volti, 0, Qt.AlignLeft)
+        v.addWidget(c)
+        self._img, self._d = QImage(), None
+
+    def mostra(self, d, dati=None):
+        self._d = d
+        im = QImage()
+        if dati:
+            im.loadFromData(dati)
+        elif d.get("mini") and os.path.exists(d["mini"]):
+            im.load(d["mini"])
+        self._img = im
+        stato = {"volti": "Con volti", "da_controllare": "Da controllare", "per_tutti": "Senza persone"}.get(d["stato"], d["stato"])
+        parti = [stato]
+        if d.get("n_volti"):
+            parti.append(f"{d['n_volti']} volt{'o' if d['n_volti'] == 1 else 'i'} riconosciut{'o' if d['n_volti'] == 1 else 'i'}")
+        if d.get("manuale"):
+            n = d.get("n_assegnate", 0)
+            parti.append(f"assegnata a mano a {n} person{'a' if n == 1 else 'e'}")
+        parti.append(f"nell'album «{d['album_nome']}» (pubblica)" if d.get("album_id") else "non in un album (privata)")
+        self.info.setText(" · ".join(parti))
+        self.t_volti.setVisible(bool(d.get("boxes")))
+        self._disegna()
+
+    def aggiorna_grande(self, pid, dati):
+        if self._d and self._d["id"] == pid:
+            self.mostra(self._d, dati)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._disegna()
+
+    def _disegna(self):
+        if self._img.isNull():
+            self.foto.setText("Anteprima non disponibile")
+            return
+        w, h = max(50, self.foto.width()), max(50, self.foto.height())
+        r = self.devicePixelRatioF()
+        im = self._img.scaled(int(w * r), int(h * r), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        pm = QPixmap.fromImage(im)
+        if self.t_volti.isChecked() and self._d and self._d.get("boxes"):
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(CY), max(2, int(2.5 * r))))
+            p.setBrush(Qt.NoBrush)
+            for b in self._d["boxes"]:
+                if b:
+                    p.drawRoundedRect(QRectF(b[0] * pm.width(), b[1] * pm.height(), b[2] * pm.width(), b[3] * pm.height()), 8 * r, 8 * r)
+            p.end()
+        pm.setDevicePixelRatio(r)
+        self.foto.setPixmap(pm)
+
+
 class Evento(QWidget):
     def __init__(self, cloud):
         super().__init__()
         self.cloud, self.evento, self.lavoro, self.scarica = cloud, None, None, None
         self.items = {}
+        self.albums = []                  # [{"id","name","sort"}]
+        self.filtro_album = "__tutte"
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(20)
+
+        # --- colonna album ---
+        ac = card()
+        acv = QVBoxLayout(ac)
+        acv.setContentsMargins(16, 18, 16, 16)
+        acv.setSpacing(8)
+        acv.addWidget(etichetta("Album", "h2"))
+        acv.addWidget(etichetta("Visibili a tutti gli invitati. Trascina qui le foto.", "muto", wrap=True))
+        self.lista_album = ListaAlbum()
+        self.lista_album.setSpacing(2)
+        self.lista_album.setStyleSheet("QListWidget::item { padding: 10px 10px; border-radius: 10px; }"
+                                       "QListWidget::item:selected { background: rgba(77,141,255,55); color: #FFFFFF; }"
+                                       "QListWidget::item:hover { background: rgba(255,255,255,12); }")
+        self.lista_album.itemClicked.connect(self.scegli_album)
+        self.lista_album.rilasciate.connect(self.metti_in_album)
+        self.lista_album.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lista_album.customContextMenuRequested.connect(self.menu_album)
+        acv.addWidget(self.lista_album, 1)
+        b_nuovo = QPushButton(" Nuovo album")
+        b_nuovo.setIcon(icona("piu", TX, 16))
+        b_nuovo.setObjectName("secondario")
+        b_nuovo.clicked.connect(lambda: self.nuovo_album())
+        acv.addWidget(b_nuovo)
+        ac.setFixedWidth(230)
+        root.addWidget(ac)
 
         # --- colonna centrale ---
         centro = QVBoxLayout()
@@ -785,7 +1033,7 @@ class Evento(QWidget):
         numeri = QHBoxLayout()
         numeri.setSpacing(22)
         self.n = {}
-        for k, t in [("foto", "foto"), ("con_volti", "con volti"), ("per_tutti", "per tutti"), ("da_controllare", "da controllare")]:
+        for k, t in [("foto", "foto"), ("con_volti", "con volti"), ("in_album", "negli album"), ("da_controllare", "da controllare")]:
             box = QHBoxLayout()
             box.setSpacing(6)
             self.n[k] = etichetta("0", "numero")
@@ -817,12 +1065,13 @@ class Evento(QWidget):
         gv.setContentsMargins(22, 18, 22, 18)
         gv.setSpacing(14)
         riga = QHBoxLayout()
-        riga.addWidget(etichetta("Foto dell'evento", "h2"))
+        self.titolo_griglia = etichetta("Tutte le foto", "h2")
+        riga.addWidget(self.titolo_griglia)
         riga.addStretch()
         self.tabs = QButtonGroup(self)
         self.tabs.setExclusive(True)
         self.tab_btn = {}
-        for k, t in [("tutte", "Tutte"), ("volti", "Con volti"), ("per_tutti", "Per tutti"), ("da_controllare", "Da controllare")]:
+        for k, t in [("tutte", "Tutte"), ("volti", "Con volti"), ("da_controllare", "Da controllare"), ("fuori", "Fuori dagli album")]:
             b = QPushButton(t)
             b.setObjectName("tab")
             b.setCheckable(True)
@@ -832,7 +1081,7 @@ class Evento(QWidget):
             riga.addWidget(b)
         self.tab_btn["tutte"].setChecked(True)
         gv.addLayout(riga)
-        self.griglia = QListWidget()
+        self.griglia = GrigliaFoto()
         self.griglia.setViewMode(QListView.IconMode)
         self.griglia.setResizeMode(QListView.Adjust)
         self.griglia.setIconSize(QSize(196, 131))
@@ -842,6 +1091,7 @@ class Evento(QWidget):
         self.griglia.setSelectionMode(QListWidget.ExtendedSelection)
         self.griglia.setContextMenuPolicy(Qt.CustomContextMenu)
         self.griglia.customContextMenuRequested.connect(self.menu_foto)
+        self.griglia.itemSelectionChanged.connect(self.selezione_cambiata)
         gv.addWidget(self.griglia, 1)
         self.vuoto = etichetta("Nessuna foto ancora. Premi «Carica foto» e scegli la cartella dell'evento (RAW o JPG).", "muto", wrap=True)
         gv.addWidget(self.vuoto)
@@ -874,7 +1124,7 @@ class Evento(QWidget):
         self.qr.setFixedSize(132, 132)
         qh.addWidget(self.qr)
         qc = QVBoxLayout()
-        qc.addWidget(etichetta("Un solo QR: selfie e album per tutti.", "muto", wrap=True))
+        qc.addWidget(etichetta("Un solo QR: le foto di ognuno e gli album pubblici.", "muto", wrap=True))
         self.b_qr = QPushButton(" Salva QR")
         self.b_qr.setIcon(icona("stampa", TX, 16))
         self.b_qr.setObjectName("secondario")
@@ -882,13 +1132,6 @@ class Evento(QWidget):
         qc.addWidget(self.b_qr)
         qh.addLayout(qc, 1)
         qv.addLayout(qh)
-        qv.addWidget(etichetta("Nome dell'album per tutti", "muto"))
-        self.nome_album = QLineEdit()
-        self.nome_album.setPlaceholderText("Per tutti")
-        self.nome_album.setMaxLength(40)
-        self.nome_album.setToolTip("È il nome del secondo album che vedono gli invitati, accanto a «Le tue foto».")
-        self.nome_album.editingFinished.connect(self.salva_nome_album)
-        qv.addWidget(self.nome_album)
         destra.addWidget(q)
 
         pr = card()
@@ -920,8 +1163,15 @@ class Evento(QWidget):
         destra.setContentsMargins(0, 0, 0, 0)
         dw = QWidget()
         dw.setLayout(destra)
-        dw.setFixedWidth(372)
-        root.addWidget(dw)
+        self.anteprima = Anteprima()
+        self.anteprima.chiudi.connect(self.chiudi_anteprima)
+        self.anteprima.passa.connect(self.passa_anteprima)
+        self.pila_destra = QStackedWidget()
+        self.pila_destra.addWidget(dw)
+        self.pila_destra.addWidget(self.anteprima)
+        self.pila_destra.setFixedWidth(400)
+        root.addWidget(self.pila_destra)
+        self.grande = None
 
     @staticmethod
     def riga_opzione(titolo, sotto, controllo):
@@ -941,16 +1191,17 @@ class Evento(QWidget):
         self.sotto.setText((ev.get("client_name") or "Senza cliente") + " · creato il " + ev["created_at"][:10])
         self.qr.setPixmap(qr_pixmap(self.cloud.url_invitati(ev["slug"])))
         self.t_selfie.blockSignals(True); self.t_selfie.setChecked(ev.get("face_search", True)); self.t_selfie.blockSignals(False)
-        try:
-            self._nome_album = self.cloud.nome_album_tutti(ev["id"]) or "Per tutti"
-        except Exception:
-            self._nome_album = "Per tutti"
-        self.nome_album.setText(self._nome_album)
         i = self.giorni.findData(ev.get("face_retention_days", 30))
         self.giorni.blockSignals(True); self.giorni.setCurrentIndex(max(0, i)); self.giorni.blockSignals(False)
         self.griglia.clear()
         self.items.clear()
         self.b_corrente.setText("")
+        self.pila_destra.setCurrentIndex(0)
+        try:
+            self.albums = self.cloud.album(ev["id"])
+        except Exception:
+            self.albums = []
+        self.filtro_album = "__tutte"
         try:
             foto = self.cloud.foto(ev["id"])
         except Exception as e:
@@ -962,7 +1213,10 @@ class Evento(QWidget):
             nv = sum(1 for x in vv if not x.get("manuale"))
             nm = sum(1 for x in vv if x.get("manuale"))
             self.aggiungi({"id": f["id"], "stato": f["stato"], "n_volti": nv, "manuale": nm > 0 and nv == 0, "n_assegnate": nm,
-                           "mini": str(cache / f"{f['id']}.jpg")}, aggiorna=False)
+                           "mini": str(cache / f"{f['id']}.jpg"), "album_id": f.get("album_id"),
+                           "album_nome": self.nome_album(f.get("album_id")), "path": f.get("storage_path"),
+                           "boxes": [x["box"] for x in vv if not x.get("manuale") and x.get("box")]}, aggiorna=False)
+        self.disegna_album()
         self.aggiorna_numeri()
         if foto:
             self.scarica = ScaricaMiniature(self.cloud, ev, foto)
@@ -987,13 +1241,21 @@ class Evento(QWidget):
 
     def aggiorna_numeri(self, locale=False):
         ds = [self.griglia.item(i).data(Qt.UserRole) for i in range(self.griglia.count())]
+        if self.filtro_album != "__tutte":
+            ds_vista = [d for d in ds if d.get("album_id") == self.filtro_album]
+        else:
+            ds_vista = ds
         c = {"foto": len(ds), "con_volti": sum(d["stato"] == "volti" for d in ds),
-             "per_tutti": sum(d["stato"] == "per_tutti" for d in ds), "da_controllare": sum(d["stato"] == "da_controllare" for d in ds)}
+             "in_album": sum(bool(d.get("album_id")) for d in ds), "da_controllare": sum(d["stato"] == "da_controllare" for d in ds)}
         for k, v in c.items():
             self.n[k].setText(str(v))
+        conta = {"tutte": len(ds_vista), "volti": sum(d["stato"] == "volti" for d in ds_vista),
+                 "da_controllare": sum(d["stato"] == "da_controllare" for d in ds_vista),
+                 "fuori": sum(not d.get("album_id") for d in ds_vista)}
+        nomi = {"tutte": "Tutte", "volti": "Con volti", "da_controllare": "Da controllare", "fuori": "Fuori dagli album"}
         for k, b in self.tab_btn.items():
-            n = c["foto"] if k == "tutte" else c["con_volti" if k == "volti" else k]
-            b.setText(f"{ {'tutte': 'Tutte', 'volti': 'Con volti', 'per_tutti': 'Per tutti', 'da_controllare': 'Da controllare'}[k] } · {n}")
+            b.setText(f"{nomi[k]} · {conta[k]}")
+        self.disegna_album(solo_numeri=True)
         self.vuoto.setVisible(c["foto"] == 0)
         if not (self.lavoro and self.lavoro.isRunning()):
             self.anello.imposta(1.0 if c["foto"] else 0.0, "100%" if c["foto"] else "—", f"{c['foto']} foto")
@@ -1003,7 +1265,14 @@ class Evento(QWidget):
         k = next((k for k, b in self.tab_btn.items() if b.isChecked()), "tutte")
         for i in range(self.griglia.count()):
             it = self.griglia.item(i)
-            it.setHidden(k != "tutte" and it.data(Qt.UserRole)["stato"] != k)
+            d = it.data(Qt.UserRole)
+            vis = self.filtro_album == "__tutte" or d.get("album_id") == self.filtro_album
+            if k == "fuori":
+                vis = vis and not d.get("album_id")
+            elif k != "tutte":
+                vis = vis and d["stato"] == k
+            it.setHidden(not vis)
+        self.tab_btn["fuori"].setVisible(self.filtro_album == "__tutte")
 
     # --- azioni ---
     def carica(self):
@@ -1051,37 +1320,212 @@ class Evento(QWidget):
         a_togli = m.addAction("Togli l'assegnazione") if assegnate else None
         if a_chi or a_togli:
             m.addSeparator()
-        azioni = {m.addAction("Metti in «Per tutti»"): "per_tutti", m.addAction("Metti in «Da controllare»"): "da_controllare"}
+        sm = m.addMenu("Metti nell'album")
+        verso = {}
+        for a in self.albums:
+            verso[sm.addAction(a["name"])] = a["id"]
+        if self.albums:
+            sm.addSeparator()
+        a_nuovo = sm.addAction("Nuovo album…")
+        in_album = [it for it in sel if it.data(Qt.UserRole).get("album_id")]
+        a_fuori = m.addAction("Togli dall'album") if in_album else None
         m.addSeparator()
         a_elimina = m.addAction("Elimina la foto…" if len(sel) == 1 else f"Elimina {len(sel)} foto…")
         scelta = m.exec(self.griglia.mapToGlobal(pos))
-        if scelta is not None and scelta == a_elimina:
+        if scelta is None:
+            return
+        ids = [it.data(Qt.UserRole)["id"] for it in sel]
+        if scelta == a_elimina:
             self.elimina_foto(sel)
-            return
-        if scelta is not None and scelta == a_chi:
+        elif scelta == a_chi:
             self.indica_persone(da_assegnare)
-            return
-        if scelta is not None and scelta == a_togli:
+        elif scelta == a_togli:
             self.applica_persone(assegnate, [])
+        elif scelta == a_nuovo:
+            a = self.nuovo_album()
+            if a:
+                self.metti_in_album(a["id"], ids)
+        elif scelta == a_fuori:
+            self.metti_in_album(None, [it.data(Qt.UserRole)["id"] for it in in_album])
+        elif scelta in verso:
+            self.metti_in_album(verso[scelta], ids)
+
+    # --- album ---
+    def nome_album(self, album_id):
+        return next((a["name"] for a in self.albums if a["id"] == album_id), None) if album_id else None
+
+    def disegna_album(self, solo_numeri=False):
+        ds = [self.griglia.item(i).data(Qt.UserRole) for i in range(self.griglia.count())]
+        conta = {}
+        for d in ds:
+            if d.get("album_id"):
+                conta[d["album_id"]] = conta.get(d["album_id"], 0) + 1
+        if solo_numeri and self.lista_album.count() == len(self.albums) + 1:
+            self.lista_album.item(0).setText(f"Tutte le foto  ·  {len(ds)}")
+            for k, a in enumerate(self.albums, 1):
+                self.lista_album.item(k).setText(f"{a['name']}  ·  {conta.get(a['id'], 0)}")
             return
-        if scelta in azioni:
-            stato = azioni[scelta]
-            for it in sel:
-                d = it.data(Qt.UserRole)
-                if d["stato"] == "volti" and not d.get("manuale"):
-                    continue  # le foto con volti restano ritrovabili col selfie
-                if d.get("manuale"):
-                    self.cloud.assegna_persone(self.evento["id"], d["id"], [])
-                    d["manuale"], d["n_assegnate"] = False, 0
-                try:
-                    self.cloud.imposta_stato(self.evento["id"], d["id"], stato)
-                    d["stato"] = stato
-                    it.setData(Qt.UserRole, d)
-                    it.setIcon(icona_foto(d["mini"], d))
-                except Exception as e:
-                    QMessageBox.warning(self, "Nova Picture", f"Non aggiornata: {e}")
-            self.aggiorna_numeri()
-            self.filtra()
+        self.lista_album.clear()
+        it = QListWidgetItem(icona("griglia", MU, 18), f"Tutte le foto  ·  {len(ds)}")
+        it.setData(Qt.UserRole, "__tutte")
+        self.lista_album.addItem(it)
+        for a in self.albums:
+            it = QListWidgetItem(icona("album", CY, 18), f"{a['name']}  ·  {conta.get(a['id'], 0)}")
+            it.setData(Qt.UserRole, a["id"])
+            it.setToolTip("Pubblico: lo vedono tutti gli invitati. Trascina qui le foto.")
+            self.lista_album.addItem(it)
+        for k in range(self.lista_album.count()):
+            if self.lista_album.item(k).data(Qt.UserRole) == self.filtro_album:
+                self.lista_album.setCurrentRow(k)
+
+    def scegli_album(self, it):
+        self.filtro_album = it.data(Qt.UserRole)
+        self.titolo_griglia.setText("Tutte le foto" if self.filtro_album == "__tutte" else self.nome_album(self.filtro_album))
+        if self.filtro_album != "__tutte" and self.tab_btn["fuori"].isChecked():
+            self.tab_btn["tutte"].setChecked(True)
+        self.filtra()
+        self.aggiorna_numeri()
+
+    def nuovo_album(self):
+        nome, ok = QInputDialog.getText(self, "Nuovo album", "Nome dell'album (es. Allestimento, Prodotti):")
+        nome = (nome or "").strip()[:40]
+        if not ok or not nome:
+            return None
+        try:
+            a = self.cloud.crea_album(self.evento["id"], nome)
+        except Exception as e:
+            QMessageBox.warning(self, "Nova Picture", f"Album non creato: {e}")
+            return None
+        self.albums.append(a)
+        self.disegna_album()
+        return a
+
+    def menu_album(self, pos):
+        it = self.lista_album.itemAt(pos)
+        if not it or it.data(Qt.UserRole) == "__tutte":
+            return
+        aid = it.data(Qt.UserRole)
+        k = next(i for i, a in enumerate(self.albums) if a["id"] == aid)
+        m = QMenu(self)
+        a_rin = m.addAction("Rinomina…")
+        a_su = m.addAction("Sposta su") if k > 0 else None
+        a_giu = m.addAction("Sposta giù") if k < len(self.albums) - 1 else None
+        m.addSeparator()
+        a_el = m.addAction("Elimina album…")
+        scelta = m.exec(self.lista_album.mapToGlobal(pos))
+        if scelta is None:
+            return
+        try:
+            if scelta == a_rin:
+                nome, ok = QInputDialog.getText(self, "Rinomina album", "Nuovo nome:", text=self.albums[k]["name"])
+                nome = (nome or "").strip()[:40]
+                if ok and nome:
+                    self.cloud.rinomina_album(aid, nome)
+                    self.albums[k]["name"] = nome
+                    self.ridisegna_foto(lambda d: d.get("album_id") == aid)
+                    if self.filtro_album == aid:
+                        self.titolo_griglia.setText(nome)
+            elif scelta in (a_su, a_giu):
+                j = k - 1 if scelta == a_su else k + 1
+                self.albums[k], self.albums[j] = self.albums[j], self.albums[k]
+                self.cloud.ordina_album([a["id"] for a in self.albums])
+            elif scelta == a_el:
+                n = sum(1 for i in range(self.griglia.count()) if self.griglia.item(i).data(Qt.UserRole).get("album_id") == aid)
+                if not conferma_eliminazione(self, f"Eliminare l'album «{self.albums[k]['name']}»?",
+                                             f"Le {n} foto che contiene non vengono cancellate: escono dall'album e tornano private."
+                                             if n != 1 else "La foto che contiene non viene cancellata: esce dall'album e torna privata."):
+                    return
+                self.cloud.elimina_album(aid)
+                self.albums.pop(k)
+                self.ridisegna_foto(lambda d: d.get("album_id") == aid, album_id=None)
+                if self.filtro_album == aid:
+                    self.filtro_album = "__tutte"
+                    self.titolo_griglia.setText("Tutte le foto")
+                    self.filtra()
+        except Exception as e:
+            QMessageBox.warning(self, "Nova Picture", f"Operazione non riuscita: {e}")
+        self.disegna_album()
+        self.aggiorna_numeri()
+
+    def ridisegna_foto(self, condizione, **campi):
+        for i in range(self.griglia.count()):
+            it = self.griglia.item(i)
+            d = it.data(Qt.UserRole)
+            if condizione(d):
+                d.update(campi)
+                d["album_nome"] = self.nome_album(d.get("album_id"))
+                it.setData(Qt.UserRole, d)
+                it.setIcon(icona_foto(d["mini"], d))
+
+    def metti_in_album(self, album_id, ids):
+        ids = [x for x in ids if x in self.items]
+        if not ids:
+            return
+        if album_id:
+            con_volti = [x for x in ids if self.items[x].data(Qt.UserRole).get("n_volti") or self.items[x].data(Qt.UserRole).get("manuale")]
+            if con_volti:
+                n = len(con_volti)
+                box = QMessageBox(self)
+                box.setWindowTitle("Nova Picture")
+                box.setIcon(QMessageBox.Question)
+                box.setText(("In questa foto c'è" if n == 1 else f"In {n} di queste foto ci sono") + " dei volti riconosciuti.")
+                box.setInformativeText(f"Nell'album «{self.nome_album(album_id)}» la vedranno tutti gli invitati, non solo le persone ritratte. Vuoi renderla pubblica?"
+                                       if n == 1 else f"Nell'album «{self.nome_album(album_id)}» le vedranno tutti gli invitati, non solo le persone ritratte. Vuoi renderle pubbliche?")
+                no = box.addButton("Annulla", QMessageBox.RejectRole)
+                solo = box.addButton("Solo quelle senza volti", QMessageBox.NoRole) if n < len(ids) else None
+                si = box.addButton("Sì, rendile pubbliche" if n > 1 else "Sì, rendila pubblica", QMessageBox.AcceptRole)
+                box.setDefaultButton(no)
+                box.exec()
+                c = box.clickedButton()
+                if c is no:
+                    return
+                if solo is not None and c is solo:
+                    ids = [x for x in ids if x not in con_volti]
+                    if not ids:
+                        return
+        try:
+            self.cloud.metti_in_album(ids, album_id)
+        except Exception as e:
+            QMessageBox.warning(self, "Nova Picture", f"Foto non spostate: {e}")
+            return
+        scelti = set(ids)
+        self.ridisegna_foto(lambda d: d["id"] in scelti, album_id=album_id)
+        self.filtra()
+        self.aggiorna_numeri()
+        self.b_corrente.setText((f"{len(ids)} foto nell'album «{self.nome_album(album_id)}»." if album_id
+                                 else f"{len(ids)} foto tolte dagli album: ora sono private."))
+        if self.pila_destra.currentIndex() == 1 and self.anteprima._d and self.anteprima._d["id"] in scelti:
+            self.anteprima.mostra(self.items[self.anteprima._d["id"]].data(Qt.UserRole))
+
+    # --- anteprima ---
+    def selezione_cambiata(self):
+        sel = self.griglia.selectedItems()
+        if len(sel) == 1:
+            self.apri_anteprima(sel[0])
+
+    def apri_anteprima(self, it):
+        d = it.data(Qt.UserRole)
+        self.anteprima.mostra(d)
+        self.pila_destra.setCurrentIndex(1)
+        if d.get("path"):
+            self.grande = ScaricaGrande(self.cloud, self.evento, d)
+            self.grande.pronta.connect(self.anteprima.aggiorna_grande)
+            self.grande.start()
+
+    def chiudi_anteprima(self):
+        self.pila_destra.setCurrentIndex(0)
+
+    def passa_anteprima(self, passo):
+        visibili = [self.griglia.item(i) for i in range(self.griglia.count()) if not self.griglia.item(i).isHidden()]
+        if not visibili:
+            return
+        cur = self.griglia.currentItem()
+        k = visibili.index(cur) if cur in visibili else 0
+        k = max(0, min(len(visibili) - 1, k + passo))
+        self.griglia.clearSelection()
+        self.griglia.setCurrentItem(visibili[k])
+        visibili[k].setSelected(True)
+        self.griglia.scrollToItem(visibili[k])
 
     def elimina_foto(self, items):
         n = len(items)
@@ -1108,6 +1552,10 @@ class Evento(QWidget):
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace) and self.griglia.selectedItems():
             self.elimina_foto(self.griglia.selectedItems())
+        elif e.key() == Qt.Key_Escape and self.pila_destra.currentIndex() == 1:
+            self.chiudi_anteprima()
+        elif e.key() in (Qt.Key_Left, Qt.Key_Right) and self.pila_destra.currentIndex() == 1:
+            self.passa_anteprima(-1 if e.key() == Qt.Key_Left else 1)
         else:
             super().keyPressEvent(e)
 
@@ -1129,18 +1577,6 @@ class Evento(QWidget):
             it.setIcon(icona_foto(d["mini"], d))
         self.aggiorna_numeri()
         self.filtra()
-
-    def salva_nome_album(self):
-        nome = self.nome_album.text().strip() or "Per tutti"
-        if not self.evento or nome == getattr(self, "_nome_album", None):
-            return
-        try:
-            self.cloud.rinomina_album_tutti(self.evento["id"], nome)
-            self._nome_album = nome
-            self.nome_album.setText(nome)
-            self.b_corrente.setText(f"Album rinominato in «{nome}».")
-        except Exception as e:
-            QMessageBox.warning(self, "Nova Picture", f"Nome non salvato: {e}")
 
     def salva_impostazione(self, **campi):
         if self.evento:

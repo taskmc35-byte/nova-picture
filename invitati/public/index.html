@@ -55,7 +55,8 @@ h1{font:600 clamp(30px,8.6vw,40px)/1.08 Sora,sans-serif;letter-spacing:-.02em;ma
 .schede{display:flex;gap:6px;padding:5px;margin:4px 0 16px}
 .schede button{flex:1;height:42px;border:0;border-radius:12px;background:none;color:var(--mu);font:600 14px Sora,sans-serif;cursor:pointer}
 .schede button.on{background:rgba(255,255,255,.09);color:var(--tx);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
-.schede b{font-weight:600;color:var(--cy);margin-left:4px}
+.schede b{font-weight:600;color:var(--cy);margin-left:6px}
+.schede span{display:inline-block;max-width:9.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .griglia{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;border-radius:16px;overflow:hidden}
 .griglia button{all:unset;cursor:pointer;aspect-ratio:1;background:#0E1324;position:relative;overflow:hidden}
 .griglia img{width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s}
@@ -137,7 +138,7 @@ footer{margin-top:30px;text-align:center;color:#5E6B8C;font-size:12px}
     <div id="ga-avviso" class="avviso nascosto"></div>
     <div class="schede vetro" id="ga-schede">
       <button data-v="mie" class="on">Le tue foto<b id="n-mie">0</b></button>
-      <button data-v="tutti">Per tutti<b id="n-tutti">0</b></button>
+      <button data-v="tutti"><span id="nome-tutti">Per tutti</span><b id="n-tutti">0</b></button>
     </div>
     <div class="griglia" id="griglia"></div>
     <div class="vuoto vetro nascosto" id="vuoto">
@@ -194,6 +195,9 @@ async function avvia() {
   const e = stato.evento;
   document.title = `${e.nome} · Le tue foto`;
   stato.tutti = e.album.flatMap((a) => a.foto);
+  stato.nomeTutti = (e.album[0] && e.album[0].nome) || "Per tutti";
+  $("nome-tutti").textContent = stato.nomeTutti;
+  $("b-solo-tutti").textContent = `Guarda solo l'album «${stato.nomeTutti}»`;
   $("ev-nome").textContent = e.nome;
   $("ev-cliente").textContent = e.cliente || "";
   $("ev-giorni").textContent = e.giorni_volti;
@@ -297,7 +301,7 @@ function vedi(v) {
   if (vuota) {
     if (v === "mie" && !stato.cercato) { $("vuoto-titolo").textContent = "Fai un selfie"; $("vuoto-testo").textContent = "Così ti mostriamo le foto in cui ci sei tu."; }
     else if (v === "mie") { $("vuoto-titolo").textContent = "Nessuna foto trovata"; $("vuoto-testo").textContent = "Prova un selfie con più luce, guardando dritto la fotocamera. Le foto potrebbero anche essere ancora in caricamento."; }
-    else { $("vuoto-titolo").textContent = "Ancora niente qui"; $("vuoto-testo").textContent = "Le foto per tutti arriveranno a breve."; }
+    else { $("vuoto-titolo").textContent = "Ancora niente qui"; $("vuoto-testo").textContent = `Le foto di «${stato.nomeTutti}» arriveranno a breve.`; }
   }
 }
 document.querySelectorAll("#ga-schede button").forEach((b) => b.addEventListener("click", () => vedi(b.dataset.v)));

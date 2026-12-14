@@ -40,6 +40,15 @@ class Cloud:
         r = self.sb.table("albums").select("id").eq("event_id", event_id).eq("is_public", True).limit(1).execute().data
         return r[0]["id"] if r else None
 
+    def nome_album_tutti(self, event_id):
+        r = self.sb.table("albums").select("name").eq("event_id", event_id).eq("is_public", True).limit(1).execute().data
+        return r[0]["name"] if r else None
+
+    def rinomina_album_tutti(self, event_id, nome):
+        alb = self.album_per_tutti(event_id)
+        if alb:
+            self.sb.table("albums").update({"name": nome}).eq("id", alb).execute()
+
     def aggiorna_evento(self, event_id, **campi):
         return self.sb.table("events").update(campi).eq("id", event_id).execute().data
 

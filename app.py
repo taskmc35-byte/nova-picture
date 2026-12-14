@@ -836,6 +836,13 @@ class Evento(QWidget):
         qc.addWidget(self.b_qr)
         qh.addLayout(qc, 1)
         qv.addLayout(qh)
+        qv.addWidget(etichetta("Nome dell'album per tutti", "muto"))
+        self.nome_album = QLineEdit()
+        self.nome_album.setPlaceholderText("Per tutti")
+        self.nome_album.setMaxLength(40)
+        self.nome_album.setToolTip("È il nome del secondo album che vedono gli invitati, accanto a «Le tue foto».")
+        self.nome_album.editingFinished.connect(self.salva_nome_album)
+        qv.addWidget(self.nome_album)
         destra.addWidget(q)
 
         pr = card()
@@ -888,6 +895,11 @@ class Evento(QWidget):
         self.sotto.setText((ev.get("client_name") or "Senza cliente") + " · creato il " + ev["created_at"][:10])
         self.qr.setPixmap(qr_pixmap(self.cloud.url_invitati(ev["slug"])))
         self.t_selfie.blockSignals(True); self.t_selfie.setChecked(ev.get("face_search", True)); self.t_selfie.blockSignals(False)
+        try:
+            self._nome_album = self.cloud.nome_album_tutti(ev["id"]) or "Per tutti"
+        except Exception:
+            self._nome_album = "Per tutti"
+        self.nome_album.setText(self._nome_album)
         i = self.giorni.findData(ev.get("face_retention_days", 30))
         self.giorni.blockSignals(True); self.giorni.setCurrentIndex(max(0, i)); self.giorni.blockSignals(False)
         self.griglia.clear()
@@ -1038,6 +1050,18 @@ class Evento(QWidget):
             it.setIcon(icona_foto(d["mini"], d))
         self.aggiorna_numeri()
         self.filtra()
+
+    def salva_nome_album(self):
+        nome = self.nome_album.text().strip() or "Per tutti"
+        if not self.evento or nome == getattr(self, "_nome_album", None):
+            return
+        try:
+            self.cloud.rinomina_album_tutti(self.evento["id"], nome)
+            self._nome_album = nome
+            self.nome_album.setText(nome)
+            self.b_corrente.setText(f"Album rinominato in «{nome}».")
+        except Exception as e:
+            QMessageBox.warning(self, "Nova Picture", f"Nome non salvato: {e}")
 
     def salva_impostazione(self, **campi):
         if self.evento:

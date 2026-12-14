@@ -296,7 +296,7 @@ function vedi(v) {
   stato.vista = v;
   document.querySelectorAll("#ga-schede button").forEach((b) => {
     b.classList.toggle("on", b.dataset.v === v);
-    if (b.dataset.v === v) b.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    if (b.dataset.v === v) b.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   });
   const L = lista(), g = $("griglia");
   g.innerHTML = "";

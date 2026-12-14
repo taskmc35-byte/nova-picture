@@ -1,3 +1,4 @@
+# Costruisce gli installer di Nova Picture (Windows, Mac Intel, Mac Apple Silicon) e li pubblica nella release.
 name: Installer
 
 on:

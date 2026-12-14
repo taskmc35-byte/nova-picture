@@ -1213,7 +1213,7 @@ class Evento(QWidget):
         self.pila_destra.addWidget(self.anteprima)
         self.pila_destra.setFixedWidth(400)
         root.addWidget(self.pila_destra)
-        self.grande = None
+        self._scaricamenti = set()
 
     @staticmethod
     def riga_opzione(titolo, sotto, controllo):
@@ -1266,9 +1266,11 @@ class Evento(QWidget):
         self.disegna_album()
         self.aggiorna_numeri()
         if foto:
-            self.scarica = ScaricaMiniature(self.cloud, ev, foto)
-            self.scarica.pronta.connect(self.miniatura_pronta)
-            self.scarica.start()
+            t = ScaricaMiniature(self.cloud, ev, foto)
+            t.pronta.connect(self.miniatura_pronta)
+            self._scaricamenti.add(t)
+            t.finished.connect(lambda t=t: (self._scaricamenti.discard(t), t.deleteLater()))
+            t.start()
 
     def aggiungi(self, d, aggiorna=True):
         it = QListWidgetItem(icona_foto(d["mini"], d), "")
@@ -1555,9 +1557,13 @@ class Evento(QWidget):
         self.anteprima.mostra(d)
         self.pila_destra.setCurrentIndex(1)
         if d.get("path"):
-            self.grande = ScaricaGrande(self.cloud, self.evento, d)
-            self.grande.pronta.connect(self.anteprima.aggiorna_grande)
-            self.grande.start()
+            # ogni download resta vivo finché non finisce: se si passa veloce da una foto all'altra,
+            # sostituire il riferimento distruggeva un thread ancora in corsa e il programma si chiudeva
+            t = ScaricaGrande(self.cloud, self.evento, d)
+            t.pronta.connect(self.anteprima.aggiorna_grande)
+            self._scaricamenti.add(t)
+            t.finished.connect(lambda t=t: (self._scaricamenti.discard(t), t.deleteLater()))
+            t.start()
 
     def chiudi_anteprima(self):
         self.pila_destra.setCurrentIndex(0)
